@@ -222,6 +222,9 @@ function loop(time) {
       }
       playerVisual.updateWheels(playerPhys.steering, res.speed / 60);
       playerVisual.setSuspension(playerPhys.suspensionCompression);
+      // Brake lights
+      if (input.brake > 0.15 || input.handbrake) playerVisual.setBrakeLights(true);
+      else playerVisual.setBrakeLights(false);
       cameraSys.update(CONFIG.fixedTimeStep, playerPhys);
       world.update(CONFIG.fixedTimeStep, playerPhys.position);
       updateLighting();

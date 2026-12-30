@@ -61,5 +61,114 @@ export const VEHICLES = [
   { id: 'mitsubishi_evo', name: 'Lancer Evolution', make: 'Mitsubishi', class: 'Sports Sedan', drivetrain: 'AWD', mass: 1460, power: 287, torque: 407, topSpeed: 250, acceleration: 5.4, price: 38000, color: 0xffab00 }
 ];
 
+/* -------------------------------------------------------------------------- */
+/* Per-vehicle visual style definitions                                       */
+/* These drive the procedural body shape, grille, headlight and wheel style   */
+/* so each model is visually distinct — no two cars share the same mesh.      */
+/* -------------------------------------------------------------------------- */
+export const VEHICLE_STYLES = {
+  // ---------- BMW ----------
+  bmw_m3: { body: 'coupe', grille: 'kidney', headlight: 'slim', rim: 'vspoke', brake: 'large', spoiler: 'lip', metallic: true },
+  bmw_m4: { body: 'coupe', grille: 'kidney', headlight: 'slim', rim: 'vspoke', brake: 'large', spoiler: 'duckbill', metallic: true },
+  bmw_m5: { body: 'sedan', grille: 'kidney', headlight: 'slim', rim: 'multispoke', brake: 'large', spoiler: 'none', metallic: true },
+  bmw_m8: { body: 'coupe', grille: 'kidney', headlight: 'slim', rim: 'multispoke', brake: 'large', spoiler: 'lip', metallic: true },
+  // ---------- Mercedes ----------
+  mercedes_amg_gt: { body: 'coupe', grille: 'panamericana', headlight: 'narrow', rim: 'multispoke', brake: 'large', spoiler: 'lip', metallic: true },
+  mercedes_c63: { body: 'sedan', grille: 'panamericana', headlight: 'narrow', rim: 'multispoke', brake: 'large', spoiler: 'lip', metallic: true },
+  mercedes_amg_one: { body: 'hypercar', grille: 'open', headlight: 'slit', rim: 'f1', brake: 'huge', spoiler: 'wing', metallic: true },
+  mercedes_g63: { body: 'suv', grille: 'boxy', headlight: 'round', rim: 'multispoke', brake: 'large', spoiler: 'none', metallic: false },
+  // ---------- Porsche ----------
+  porsche_911_gt3: { body: 'coupe', grille: 'airintake', headlight: 'round', rim: 'centernut', brake: 'large', spoiler: 'swan', metallic: true },
+  porsche_911_turbo: { body: 'coupe', grille: 'airintake', headlight: 'round', rim: 'centernut', brake: 'large', spoiler: 'widebody', metallic: true },
+  porsche_taycan: { body: 'sedan', grille: 'closed', headlight: 'ledbar', rim: 'aero', brake: 'large', spoiler: 'lip', metallic: true },
+  // ---------- Lamborghini ----------
+  lamborghini_svj: { body: 'supercar', grille: 'hex', headlight: 'y', rim: 'multispoke', brake: 'huge', spoiler: 'wing', metallic: true },
+  lamborghini_sto: { body: 'supercar', grille: 'hex', headlight: 'y', rim: 'multispoke', brake: 'huge', spoiler: 'lip', metallic: true },
+  lamborghini_revuelto: { body: 'hypercar', grille: 'hex', headlight: 'y', rim: 'multispoke', brake: 'huge', spoiler: 'wing', metallic: true },
+  lamborghini_urus: { body: 'suv', grille: 'hex', headlight: 'y', rim: 'multispoke', brake: 'large', spoiler: 'lip', metallic: true },
+  // ---------- Ferrari ----------
+  ferrari_488: { body: 'supercar', grille: 'airintake', headlight: 'slim', rim: 'multispoke', brake: 'large', spoiler: 'lip', metallic: true },
+  ferrari_f8: { body: 'supercar', grille: 'airintake', headlight: 'slim', rim: 'multispoke', brake: 'large', spoiler: 'lip', metallic: true },
+  ferrari_sf90: { body: 'hypercar', grille: 'closed', headlight: 'slim', rim: 'multispoke', brake: 'huge', spoiler: 'lip', metallic: true },
+  ferrari_296: { body: 'supercar', grille: 'closed', headlight: 'slim', rim: 'multispoke', brake: 'large', spoiler: 'lip', metallic: true },
+  // ---------- McLaren ----------
+  mclaren_720s: { body: 'supercar', grille: 'doorintake', headlight: 'slit', rim: 'multispoke', brake: 'large', spoiler: 'lip', metallic: true },
+  mclaren_765lt: { body: 'supercar', grille: 'doorintake', headlight: 'slit', rim: 'multispoke', brake: 'large', spoiler: 'wing', metallic: true },
+  mclaren_artura: { body: 'supercar', grille: 'doorintake', headlight: 'slit', rim: 'multispoke', brake: 'large', spoiler: 'lip', metallic: true },
+  mclaren_p1: { body: 'hypercar', grille: 'doorintake', headlight: 'slit', rim: 'multispoke', brake: 'huge', spoiler: 'wing', metallic: true },
+  // ---------- Nissan ----------
+  nissan_gtr: { body: 'supercar', grille: 'vmotion', headlight: 'boomerang', rim: 'multispoke', brake: 'large', spoiler: 'lip', metallic: true },
+  nissan_silvia: { body: 'coupe', grille: 'vmotion', headlight: 'popups', rim: 'multispoke', brake: 'std', spoiler: 'lip', metallic: false },
+  nissan_370z: { body: 'coupe', grille: 'vmotion', headlight: 'round', rim: 'multispoke', brake: 'std', spoiler: 'lip', metallic: true },
+  // ---------- Toyota ----------
+  toyota_supra: { body: 'coupe', grille: 'mesh', headlight: 'boomerang', rim: 'multispoke', brake: 'large', spoiler: 'lip', metallic: true },
+  toyota_gr86: { body: 'coupe', grille: 'mesh', headlight: 'slim', rim: 'multispoke', brake: 'std', spoiler: 'lip', metallic: false },
+  toyota_landcruiser: { body: 'suv', grille: 'mesh', headlight: 'round', rim: 'steel', brake: 'std', spoiler: 'none', metallic: false },
+  // ---------- Ford ----------
+  ford_mustang: { body: 'muscle', grille: 'pony', headlight: 'tribar', rim: 'multispoke', brake: 'large', spoiler: 'lip', metallic: true },
+  ford_shelby: { body: 'muscle', grille: 'pony', headlight: 'tribar', rim: 'multispoke', brake: 'huge', spoiler: 'wing', metallic: true },
+  ford_gt: { body: 'supercar', grille: 'pony', headlight: 'slit', rim: 'multispoke', brake: 'huge', spoiler: 'lip', metallic: true },
+  ford_raptor: { body: 'truck', grille: 'pony', headlight: 'ledbar', rim: 'steel', brake: 'large', spoiler: 'none', metallic: false },
+  // ---------- Chevrolet ----------
+  chevy_corvette: { body: 'supercar', grille: 'mesh', headlight: 'round', rim: 'multispoke', brake: 'large', spoiler: 'lip', metallic: true },
+  chevy_camaro: { body: 'muscle', grille: 'mesh', headlight: 'slit', rim: 'multispoke', brake: 'large', spoiler: 'lip', metallic: true },
+  // ---------- Additional ----------
+  dodge_challenger: { body: 'muscle', grille: 'crosshair', headlight: 'round', rim: 'multispoke', brake: 'large', spoiler: 'lip', metallic: true },
+  audi_r8: { body: 'supercar', grille: 'singleframe', headlight: 'ledbar', rim: 'multispoke', brake: 'large', spoiler: 'lip', metallic: true },
+  audi_rs6: { body: 'wagon', grille: 'singleframe', headlight: 'ledbar', rim: 'multispoke', brake: 'large', spoiler: 'lip', metallic: true },
+  koenigsegg_jesko: { body: 'hypercar', grille: 'open', headlight: 'slit', rim: 'aero', brake: 'huge', spoiler: 'wing', metallic: true },
+  bugatti_chiron: { body: 'hypercar', grille: 'horseshoe', headlight: 'slit', rim: 'multispoke', brake: 'huge', spoiler: 'wing', metallic: true },
+  subaru_wrx: { body: 'sedan', grille: 'hex', headlight: 'slim', rim: 'multispoke', brake: 'large', spoiler: 'wing', metallic: false },
+  mitsubishi_evo: { body: 'sedan', grille: 'hex', headlight: 'round', rim: 'multispoke', brake: 'large', spoiler: 'wing', metallic: false }
+};
+
+/* -------------------------------------------------------------------------- */
+/* Per-vehicle physics tuning — makes each car drive distinctly               */
+/* -------------------------------------------------------------------------- */
+export const VEHICLE_PHYSICS = {
+  bmw_m3: { suspension: 38, damping: 5.0, antiRoll: 1.1, weightBias: 0.52 },
+  bmw_m4: { suspension: 40, damping: 5.2, antiRoll: 1.15, weightBias: 0.50 },
+  bmw_m5: { suspension: 32, damping: 4.5, antiRoll: 0.95, weightBias: 0.55 },
+  bmw_m8: { suspension: 34, damping: 4.8, antiRoll: 1.0, weightBias: 0.53 },
+  mercedes_amg_gt: { suspension: 36, damping: 5.0, antiRoll: 1.1, weightBias: 0.48 },
+  mercedes_c63: { suspension: 34, damping: 4.8, antiRoll: 1.05, weightBias: 0.54 },
+  mercedes_amg_one: { suspension: 55, damping: 7.0, antiRoll: 1.4, weightBias: 0.45 },
+  mercedes_g63: { suspension: 22, damping: 3.5, antiRoll: 0.7, weightBias: 0.60 },
+  porsche_911_gt3: { suspension: 42, damping: 5.5, antiRoll: 1.2, weightBias: 0.39 },
+  porsche_911_turbo: { suspension: 38, damping: 5.2, antiRoll: 1.15, weightBias: 0.42 },
+  porsche_taycan: { suspension: 36, damping: 5.0, antiRoll: 1.1, weightBias: 0.47 },
+  lamborghini_svj: { suspension: 44, damping: 5.8, antiRoll: 1.25, weightBias: 0.42 },
+  lamborghini_sto: { suspension: 42, damping: 5.6, antiRoll: 1.2, weightBias: 0.40 },
+  lamborghini_revuelto: { suspension: 46, damping: 6.0, antiRoll: 1.3, weightBias: 0.44 },
+  lamborghini_urus: { suspension: 28, damping: 4.0, antiRoll: 0.85, weightBias: 0.58 },
+  ferrari_488: { suspension: 40, damping: 5.4, antiRoll: 1.18, weightBias: 0.41 },
+  ferrari_f8: { suspension: 40, damping: 5.4, antiRoll: 1.18, weightBias: 0.41 },
+  ferrari_sf90: { suspension: 44, damping: 5.8, antiRoll: 1.25, weightBias: 0.43 },
+  ferrari_296: { suspension: 42, damping: 5.6, antiRoll: 1.2, weightBias: 0.42 },
+  mclaren_720s: { suspension: 42, damping: 5.6, antiRoll: 1.22, weightBias: 0.39 },
+  mclaren_765lt: { suspension: 44, damping: 5.8, antiRoll: 1.25, weightBias: 0.38 },
+  mclaren_artura: { suspension: 42, damping: 5.6, antiRoll: 1.22, weightBias: 0.39 },
+  mclaren_p1: { suspension: 46, damping: 6.0, antiRoll: 1.3, weightBias: 0.40 },
+  nissan_gtr: { suspension: 38, damping: 5.2, antiRoll: 1.15, weightBias: 0.52 },
+  nissan_silvia: { suspension: 30, damping: 4.2, antiRoll: 0.9, weightBias: 0.55 },
+  nissan_370z: { suspension: 32, damping: 4.4, antiRoll: 0.95, weightBias: 0.54 },
+  toyota_supra: { suspension: 34, damping: 4.6, antiRoll: 1.0, weightBias: 0.52 },
+  toyota_gr86: { suspension: 28, damping: 4.0, antiRoll: 0.85, weightBias: 0.53 },
+  toyota_landcruiser: { suspension: 20, damping: 3.2, antiRoll: 0.65, weightBias: 0.62 },
+  ford_mustang: { suspension: 30, damping: 4.2, antiRoll: 0.95, weightBias: 0.55 },
+  ford_shelby: { suspension: 28, damping: 4.0, antiRoll: 0.9, weightBias: 0.56 },
+  ford_gt: { suspension: 42, damping: 5.6, antiRoll: 1.2, weightBias: 0.43 },
+  ford_raptor: { suspension: 18, damping: 3.0, antiRoll: 0.6, weightBias: 0.65 },
+  chevy_corvette: { suspension: 38, damping: 5.2, antiRoll: 1.15, weightBias: 0.49 },
+  chevy_camaro: { suspension: 30, damping: 4.2, antiRoll: 0.95, weightBias: 0.55 },
+  dodge_challenger: { suspension: 28, damping: 4.0, antiRoll: 0.9, weightBias: 0.58 },
+  audi_r8: { suspension: 38, damping: 5.2, antiRoll: 1.15, weightBias: 0.46 },
+  audi_rs6: { suspension: 32, damping: 4.6, antiRoll: 1.0, weightBias: 0.56 },
+  koenigsegg_jesko: { suspension: 48, damping: 6.2, antiRoll: 1.35, weightBias: 0.44 },
+  bugatti_chiron: { suspension: 44, damping: 5.8, antiRoll: 1.25, weightBias: 0.45 },
+  subaru_wrx: { suspension: 32, damping: 4.6, antiRoll: 1.0, weightBias: 0.56 },
+  mitsubishi_evo: { suspension: 34, damping: 4.8, antiRoll: 1.05, weightBias: 0.55 }
+};
+
 export const DEFAULT_VEHICLE_ID = 'bmw_m3';
 export const STARTING_CREDITS = 50000;
