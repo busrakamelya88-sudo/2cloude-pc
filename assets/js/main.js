@@ -14,6 +14,7 @@ import { save } from './save.js';
 let renderer, scene, camera, composer, bloomPass;
 let clock, delta = 0;
 let world, playerPhys, playerVisual, cameraSys;
+let headlightL, headlightR;
 let input = { throttle: 0, brake: 0, steer: 0, handbrake: false, gearUp: false, gearDown: false, nitro: false };
 let gameState = 'menu';
 let lastTime = 0;
@@ -54,6 +55,7 @@ function initThree() {
   dirLight.shadow.camera.right = 700;
   dirLight.shadow.camera.top = 700;
   dirLight.shadow.camera.bottom = -700;
+  dirLight.shadow.bias = -0.0005;
   scene.add(dirLight);
   hemiLight = new THREE.HemisphereLight(0x88aadd, 0x222244, 0.6);
   scene.add(hemiLight);
@@ -87,8 +89,23 @@ function spawnPlayer() {
   playerPhys = phys;
   playerVisual = visual;
   cameraSys = new CameraSystem(camera, renderer.domElement);
-  // Create procedural engine audio for this vehicle
-  if (audio.initialized) audio.createEngine(def.id, def);
+  const nt = timeOfDay > 0.6 || timeOfDay < 0.3;
+  // Headlights (spot lights attached to car)
+  headlightL = new THREE.SpotLight(0xffeeb2, nt ? 1.5 : 3);
+  headlightL.position.set(0, 1.1, 0);
+  headlightL.target.position.set(0, 0, -1);
+  headlightL.angle = Math.PI / 6;
+  headlightL.penumbra = 0.4;
+  headlightR = new THREE.SpotLight(0xffeeb2, nt ? 1.5 : 3);
+  headlightR.position.set(0, 1.1, 0);
+  headlightR.target.position.set(0, 0, -1);
+  headlightR.angle = Math.PI / 6;
+  headlightR.penumbra = 0.4;
+  for (const hl of [headlightL, headlightR]) {
+    hl.decay = 2; hl.distance = 120; hl.castShadow = true;
+    hl.shadow.mapSize.width = 512; hl.shadow.mapSize.height = 512;
+    scene.add(hl); scene.add(hl.target);
+  }
   ui.setCredits(save.get('credits'));
   return { phys, visual };
 }
@@ -108,7 +125,11 @@ function updateLighting() {
   ambientLight.intensity = night ? 0.15 : 0.5;
   hemiLight.intensity = night ? 0.3 : 0.6;
   dirLight.intensity = night ? 0.05 : 1.4;
+  dirLight.color.setHex(night ? 0x4466aa : 0xffffff);
+  hemiLight.color.setHex(night ? 0x223355 : 0x88aadd);
   playerVisual.setLights(night || weather === 'rain');
+  if (world) world.updateSky(t, night);
+  if (world && world.updateWater) world.updateWater(CONFIG.fixedTimeStep);
 }
 
 function handleInput() {
@@ -185,6 +206,20 @@ function loop(time) {
       const heading = Math.atan2(playerPhys.forward.x, playerPhys.forward.z);
       playerVisual.group.rotation.y = heading;
       playerVisual.setPosition(playerPhys.position.x, playerPhys.position.y, playerPhys.position.z);
+      // Headlights: front corners, aimed forward
+      if (headlightL && headlightR) {
+        const hp = playerPhys.position.clone();
+        const lift = new THREE.Vector3(0, 1.1, 0);
+        const left = hp.clone().addScaledVector(playerPhys.right, -0.95).addScaledVector(playerPhys.forward, -1.7).add(lift);
+        const rig = hp.clone().addScaledVector(playerPhys.right, 0.95).addScaledVector(playerPhys.forward, -1.7).add(lift);
+        headlightL.position.copy(left);
+        headlightR.position.copy(rig);
+        const tgt = hp.clone().addScaledVector(playerPhys.forward, 45).add(lift);
+        headlightL.target.position.copy(tgt);
+        headlightR.target.position.copy(tgt);
+        headlightL.target.updateMatrixWorld();
+        headlightR.target.updateMatrixWorld();
+      }
       playerVisual.updateWheels(playerPhys.steering, res.speed / 60);
       playerVisual.setSuspension(playerPhys.suspensionCompression);
       cameraSys.update(CONFIG.fixedTimeStep, playerPhys);

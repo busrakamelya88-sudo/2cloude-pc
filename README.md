@@ -54,7 +54,8 @@ Gamepad support is also included.
 
 ```
 index.html            # Main entry point (HTML + CSS + import map)
-assets/js/main.js     # Game engine, loop, input, state
+assets/js/main.js     # Game engine, loop, input, state, lighting, headlights
+assets/js/materials.js # PBR materials + canvas textures + environment reflection map
 assets/js/config.js   # Vehicle definitions, constants, surface physics
 assets/js/audio.js    # Web Audio API procedural engine synthesis
 assets/js/physics.js  # Four-wheel vehicle simulation
