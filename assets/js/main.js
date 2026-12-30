@@ -95,7 +95,7 @@ function onResize() {
 
 function spawnPlayer() {
   const def = VEHICLES.find(v => v.id === save.get('selected')) || VEHICLES.find(v => v.id === DEFAULT_VEHICLE_ID);
-  const phys = new VehiclePhysics(def);
+  const phys = new VehiclePhysics(def, save.getModTiersFor(def.id));
   const visual = new Vehicle(def);
   // Spawn near origin on road
   phys.position.set(0, 1.2, 0);
@@ -213,7 +213,8 @@ function showGarage() {
   const selected = save.get('selected');
   ui.showGarage(VEHICLES, owned, selected,
     (vid) => { save.select(vid); ui.hideGarage(); ui.showMenu(); },
-    () => { ui.hideGarage(); ui.showMenu(); }
+    () => { ui.hideGarage(); ui.showMenu(); },
+    save
   );
   document.getElementById('garage-back').onclick = () => { ui.hideGarage(); ui.showMenu(); };
 }
@@ -274,6 +275,30 @@ function updateLighting() {
   }
   scene.fog.density = fogDensity;
 
+  // Let weather system update fog/particles (must run before lighting uses wet level)
+  if (weatherSys) weatherSys.update(CONFIG.fixedTimeStep, camera.position);
+
+  const wet = weatherSys ? weatherSys.getWetLevel() : 0;
+  const lightning = weatherSys ? weatherSys.getLightningFlash() : 0;
+
+  // Wet roads darken the scene slightly
+  const wetDarken = 1.0 - wet * 0.15;
+  baseSunInt *= wetDarken;
+  baseAmbInt *= wetDarken;
+  baseHemiInt *= wetDarken;
+
+  // Lightning flash: brief brightening
+  if (lightning > 0) {
+    baseSunInt += lightning * 2.0;
+    baseAmbInt += lightning * 0.5;
+    baseHemiInt += lightning * 0.5;
+    // Lightning tint: cool white-blue
+    const lt = lightning * 0.3;
+    baseSun = 0xffffff;
+    baseHemi = 0xaaaaee;
+    baseAmbient = 0x2a2a44;
+  }
+
   ambientLight.intensity = baseAmbInt;
   hemiLight.intensity = baseHemiInt;
   dirLight.intensity = baseSunInt;
@@ -294,9 +319,6 @@ function updateLighting() {
   playerVisual.setLights(night || raining);
   if (headlightL) headlightL.intensity = (night || raining) ? 2 : 0.5;
   if (headlightR) headlightR.intensity = (night || raining) ? 2 : 0.5;
-
-  // Let weather system update fog/particles
-  if (weatherSys) weatherSys.update(CONFIG.fixedTimeStep, camera.position);
 }
 
 function handleInput() {

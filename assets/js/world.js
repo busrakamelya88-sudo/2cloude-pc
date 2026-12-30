@@ -57,6 +57,16 @@ export class World {
     this.trafficMeshes = [];
     this.trafficLights = [];
 
+    // Traffic lanes: predefined paths through the world
+    this.trafficLanes = [];
+    this._initTrafficLanes();
+
+    // Traffic config
+    this.trafficMax = 30;
+    this.trafficSpawnRadius = 1200;
+    this.trafficDespawnRadius = 1600;
+    this.playerAvoidRadius = 8;
+
     // Animation state
     this.time = 0;
     this.windTime = 0;
@@ -76,6 +86,7 @@ export class World {
     // Initial streaming update will create cells near origin
     this.streaming.update(0, 0, { id: 'racing', weight: 1 });
     this._createWater();
+    this._initTrafficLanes();
   }
 
   /* ------------------------------------------------------------------ */
@@ -802,45 +813,312 @@ export class World {
     return loaded;
   }
 
+  _initTrafficLanes() {
+    // Define several closed-loop lane paths around the world.
+    // Each lane is a list of waypoints {x, z} that traffic follows.
+    const lanes = [];
+    const R = 700;
+
+    // Outer oval
+    const oval = [];
+    const ovalSegs = 24;
+    for (let i = 0; i < ovalSegs; i++) {
+      const a = (i / ovalSegs) * Math.PI * 2;
+      oval.push({ x: Math.cos(a) * R * 1.4, z: Math.sin(a) * R * 0.9 });
+    }
+    lanes.push(oval);
+
+    // Inner figure-8
+    const fig8 = [];
+    const figSegs = 32;
+    for (let i = 0; i < figSegs; i++) {
+      const t = (i / figSegs) * Math.PI * 2;
+      fig8.push({ x: Math.sin(t) * R * 0.7, z: Math.sin(t * 2) * R * 0.5 });
+    }
+    lanes.push(fig8);
+
+    // City grid loop (rectangular)
+    const grid = [
+      { x: -600, z: -600 }, { x: 600, z: -600 }, { x: 600, z: 600 }, { x: -600, z: 600 }
+    ];
+    lanes.push(grid);
+
+    this.trafficLanes = lanes;
+  }
+
+  /* ------------------------------------------------------------------ */
+  /* Traffic — improved AI with lane following, avoidance, lights       */
+  /* ------------------------------------------------------------------ */
+
+  spawnTraffic(count) {
+    const colors = [0xff2222, 0x222222, 0xdddddd, 0x0055aa, 0x228822, 0x884400, 0xaa00aa, 0xffaa00];
+    const sizes = [
+      { w: 2.0, h: 1.5, l: 4.2, y: 0.95 }, // compact
+      { w: 2.3, h: 1.6, l: 4.8, y: 1.0 }, // sedan
+      { w: 2.5, h: 1.8, l: 5.2, y: 1.1 }, // suv
+    ];
+
+    // Start traffic spread across lanes
+    for (let i = 0; i < count; i++) {
+      this._spawnTrafficVehicle(colors, sizes);
+    }
+  }
+
+  _spawnTrafficVehicle(colors, sizes) {
+    // Pick a random lane and waypoint
+    const lane = this.trafficLanes[Math.floor(Math.random() * this.trafficLanes.length)];
+    const wp = lane[Math.floor(Math.random() * lane.length)];
+    const laneIdx = this.trafficLanes.indexOf(lane);
+    const wpIdx = lane.indexOf(wp);
+
+    const size = sizes[Math.floor(Math.random() * sizes.length)];
+    const col = colors[Math.floor(Math.random() * colors.length)];
+
+    const geo = new THREE.BoxGeometry(size.w, size.h, size.l);
+    const mat = new THREE.MeshStandardMaterial({ color: col, roughness: 0.5, metalness: 0.35 });
+    MAT.applyEnvMap(mat);
+    const m = new THREE.Mesh(geo, mat);
+
+    // Add a roof detail for visual variety
+    const roof = new THREE.Mesh(
+      new THREE.BoxGeometry(size.w * 0.9, 0.15, size.l * 0.7),
+      new THREE.MeshStandardMaterial({ color: 0x111111, roughness: 0.8, metalness: 0.1 })
+    );
+    roof.position.set(0, size.h / 2 + 0.08, 0);
+    roof.castShadow = true; roof.receiveShadow = true;
+    m.add(roof);
+
+    m.position.set(wp.x, size.y, wp.z);
+    m.castShadow = true; m.receiveShadow = true;
+    this.scene.add(m);
+    this.trafficMeshes.push(m);
+
+    // Determine lane direction (next waypoint)
+    const nextWp = lane[(wpIdx + 1) % lane.length];
+    const dir = new THREE.Vector3(nextWp.x - wp.x, 0, nextWp.z - wp.z).normalize();
+
+    const baseSpeed = 10 + Math.random() * 12;
+    // SUVs/trucks slightly slower
+    const speedMult = size.l > 4.8 ? 0.85 : 1.0;
+
+    this.traffic.push({
+      mesh: m,
+      pos: new THREE.Vector3(wp.x, size.y, wp.z),
+      dir: dir,
+      lane: lane,
+      laneIdx: laneIdx,
+      wpIdx: wpIdx,
+      speed: baseSpeed * speedMult,
+      targetSpeed: baseSpeed * speedMult,
+      size: size,
+      brake: 0,
+      state: 'cruise', // cruise, slow, stop
+      stopTimer: 0,
+    });
+  }
+
   _updateTraffic(dt, playerPos) {
     const s = 2000; // world boundary
+
     for (let i = 0; i < this.traffic.length; i++) {
       const tr = this.traffic[i];
+
+      // --- Despawn if too far from player ---
+      const distToPlayer = tr.pos.distanceTo(playerPos);
+      if (distToPlayer > this.trafficDespawnRadius) {
+        this._despawnTraffic(i);
+        i--;
+        continue;
+      }
+
+      // --- Respawn if we're below max and far from player ---
+      if (this.traffic.length < this.trafficMax && Math.random() < 0.005) {
+        // occasional top-up spawn near player but not too close
+        const angle = Math.random() * Math.PI * 2;
+        const r = this.trafficSpawnRadius * 0.6 + Math.random() * this.trafficSpawnRadius * 0.4;
+        const spawnPos = new THREE.Vector3(
+          playerPos.x + Math.cos(angle) * r,
+          0.95,
+          playerPos.z + Math.sin(angle) * r
+        );
+        // Only spawn if not on top of player
+        if (spawnPos.distanceTo(playerPos) > 60) {
+          this._spawnTrafficVehicleNear(spawnPos);
+        }
+      }
+
+      // --- Traffic light response ---
+      let brakeFromLight = 0;
+      for (const light of this.trafficLights) {
+        const ld = tr.pos.distanceTo(light.position);
+        if (ld < 12 && light.userData.trafficLight) {
+          const cycle = (Date.now() * 0.001 + light.userData.lightIndex * 2) % 6;
+          if (cycle < 3) brakeFromLight = 1.0; // red
+          else if (cycle < 3.5) brakeFromLight = 0.5; // yellow
+        }
+      }
+
+      // --- Player avoidance ---
+      let avoidForce = new THREE.Vector3();
+      const playerAvoid = this.playerAvoidRadius + tr.size.w * 0.5 + 1.0;
+      const toPlayer = playerPos.clone().sub(tr.pos);
+      const dist2d = Math.sqrt(toPlayer.x * toPlayer.x + toPlayer.z * toPlayer.z);
+      if (dist2d < playerAvoid && dist2d > 0.5) {
+        // Steer away from player
+        const away = toPlayer.clone().normalize().negate();
+        away.y = 0;
+        avoidForce.addScaledVector(away, 1.0 / (dist2d + 0.1));
+        // Also slow down
+        brakeFromLight = Math.max(brakeFromLight, 0.6);
+      }
+
+      // --- Lane following: steer toward next waypoint ---
+      const lane = tr.lane;
+      const wp = lane[tr.wpIdx];
+      const toWp = new THREE.Vector3(wp.x - tr.pos.x, 0, wp.z - tr.pos.z);
+      const distToWp = toWp.length();
+
+      if (distToWp < 40) {
+        // Advance to next waypoint
+        tr.wpIdx = (tr.wpIdx + 1) % lane.length;
+        const nextWp = lane[tr.wpIdx];
+        tr.dir.set(nextWp.x - wp.x, 0, nextWp.z - wp.z).normalize();
+      }
+
+      // Desired direction blends current dir with waypoint direction
+      const desiredDir = tr.dir.clone();
+      if (distToWp < 200) {
+        const wpDir = toWp.clone().normalize();
+        // Blend: closer to waypoint = follow it more
+        const blend = 1.0 - Math.min(1, distToWp / 200);
+        desiredDir.lerp(wpDir, blend).normalize();
+      }
+
+      // Steering: turn toward desired direction
+      const currentAngle = Math.atan2(tr.dir.x, tr.dir.z);
+      const desiredAngle = Math.atan2(desiredDir.x, desiredDir.z);
+      let angleDiff = desiredAngle - currentAngle;
+      while (angleDiff > Math.PI) angleDiff -= Math.PI * 2;
+      while (angleDiff < -Math.PI) angleDiff += Math.PI * 2;
+
+      const steerRate = 2.5 * dt;
+      const newAngle = currentAngle + Math.max(-steerRate, Math.min(steerRate, angleDiff));
+      tr.dir.set(Math.sin(newAngle), 0, Math.cos(newAngle));
+
+      // Avoidance: add lateral steer
+      if (avoidForce.length() > 0.01) {
+        avoidForce.normalize();
+        const avoidAngle = Math.atan2(avoidForce.x, avoidForce.z);
+        const diff = avoidAngle - currentAngle;
+        // Apply avoidance as extra steer
+        const steerAdd = Math.max(-1, Math.min(1, diff)) * 1.5 * dt;
+        const avoidNewAngle = currentAngle + steerAdd;
+        tr.dir.set(Math.sin(avoidNewAngle), 0, Math.cos(avoidNewAngle));
+      }
+
+      // --- Speed control ---
+      // Brake for traffic lights and player
+      if (brakeFromLight > 0) {
+        tr.state = 'slow';
+        tr.targetSpeed = tr.speed * (1 - brakeFromLight * 0.8);
+      } else if (tr.state === 'slow' || tr.state === 'stop') {
+        // Resume cruising after hazard passes
+        tr.state = 'cruise';
+        tr.targetSpeed = 10 + Math.random() * 12;
+      }
+
+      // Smooth speed changes
+      const speedDiff = tr.targetSpeed - tr.speed;
+      const accel = 8 * dt;
+      tr.speed += Math.max(-accel, Math.min(accel, speedDiff));
+      tr.speed = Math.max(2, Math.min(30, tr.speed));
+
+      // --- Move ---
       tr.pos.addScaledVector(tr.dir, tr.speed * dt);
 
-      // Simple lane following: follow a direction, wrap around
+      // World boundary wrap
       if (tr.pos.x > s) tr.pos.x = -s;
       if (tr.pos.x < -s) tr.pos.x = s;
       if (tr.pos.z > s) tr.pos.z = -s;
       if (tr.pos.z < -s) tr.pos.z = s;
 
       tr.mesh.position.copy(tr.pos);
+
       // Orient to movement
-      if (tr.speed > 0.1) {
+      if (tr.speed > 0.5) {
         tr.mesh.lookAt(
           tr.pos.x + tr.dir.x, tr.pos.y, tr.pos.z + tr.dir.z
         );
       }
+
+      // Brake light visual
+      const braking = brakeFromLight > 0.3;
+      tr.brake = braking ? 1 : 0;
     }
   }
 
-  spawnTraffic(count) {
-    const colors = [0xff2222, 0x222222, 0xdddddd, 0x0055aa, 0x228822, 0x884400];
-    for (let i = 0; i < count; i++) {
-      const x = (Math.random() - 0.5) * 1400;
-      const z = (Math.random() - 0.5) * 1400;
-      const geo = new THREE.BoxGeometry(2.1, 1.45, 4.4);
-      const col = colors[Math.floor(Math.random() * colors.length)];
-      const mat = new THREE.MeshStandardMaterial({ color: col, roughness: 0.5, metalness: 0.35 });
-      MAT.applyEnvMap(mat);
-      const m = new THREE.Mesh(geo, mat);
-      m.position.set(x, 0.95, z);
-      m.castShadow = true; m.receiveShadow = true;
-      this.scene.add(m);
-      this.trafficMeshes.push(m);
-      this.traffic.push({ mesh: m, pos: new THREE.Vector3(x, 0.95, z), dir: new THREE.Vector3(0, 0, 1), speed: 12 + Math.random() * 14 });
+  _despawnTraffic(index) {
+    const tr = this.traffic[index];
+    if (tr.mesh) {
+      this.scene.remove(tr.mesh);
+      tr.mesh.geometry.dispose();
+      tr.mesh.material.dispose();
     }
+    const meshIdx = this.trafficMeshes.indexOf(tr.mesh);
+    if (meshIdx >= 0) this.trafficMeshes.splice(meshIdx, 1);
+    this.traffic.splice(index, 1);
   }
+
+  _spawnTrafficVehicleNear(spawnPos) {
+    const colors = [0xff2222, 0x222222, 0xdddddd, 0x0055aa, 0x228822, 0x884400, 0xaa00aa, 0xffaa00];
+    const sizes = [
+      { w: 2.0, h: 1.5, l: 4.2, y: 0.95 },
+      { w: 2.3, h: 1.6, l: 4.8, y: 1.0 },
+      { w: 2.5, h: 1.8, l: 5.2, y: 1.1 },
+    ];
+    const size = sizes[Math.floor(Math.random() * sizes.length)];
+    const col = colors[Math.floor(Math.random() * colors.length)];
+
+    const geo = new THREE.BoxGeometry(size.w, size.h, size.l);
+    const mat = new THREE.MeshStandardMaterial({ color: col, roughness: 0.5, metalness: 0.35 });
+    MAT.applyEnvMap(mat);
+    const m = new THREE.Mesh(geo, mat);
+    const roof = new THREE.Mesh(
+      new THREE.BoxGeometry(size.w * 0.9, 0.15, size.l * 0.7),
+      new THREE.MeshStandardMaterial({ color: 0x111111, roughness: 0.8, metalness: 0.1 })
+    );
+    roof.position.set(0, size.h / 2 + 0.08, 0);
+    roof.castShadow = true; roof.receiveShadow = true;
+    m.add(roof);
+
+    m.position.set(spawnPos.x, size.y, spawnPos.z);
+    m.castShadow = true; m.receiveShadow = true;
+    this.scene.add(m);
+    this.trafficMeshes.push(m);
+
+    // Random direction
+    const angle = Math.random() * Math.PI * 2;
+    const dir = new THREE.Vector3(Math.sin(angle), 0, Math.cos(angle));
+
+    const baseSpeed = 10 + Math.random() * 12;
+    const speedMult = size.l > 4.8 ? 0.85 : 1.0;
+
+    this.traffic.push({
+      mesh: m,
+      pos: new THREE.Vector3(spawnPos.x, size.y, spawnPos.z),
+      dir: dir,
+      lane: null,
+      laneIdx: -1,
+      wpIdx: -1,
+      speed: baseSpeed * speedMult,
+      targetSpeed: baseSpeed * speedMult,
+      size: size,
+      brake: 0,
+      state: 'cruise',
+      stopTimer: 0,
+    });
+  }
+
 
   getHeight(x, z) {
     return 0;

@@ -14,7 +14,7 @@
 /* -------------------------------------------------------------------------- */
 
 import { Vector3, Quaternion } from './three/build/three.module.js';
-import { CONFIG } from './config.js';
+import { CONFIG, VEHICLE_MODS, MOD_TYPES } from './config.js';
 import { VEHICLE_PHYSICS } from './config.js';
 
 const tmpV = new Vector3();
@@ -53,7 +53,7 @@ function tireGrip(slip) {
 /* -------------------------------------------------------------------------- */
 
 export class VehiclePhysics {
-  constructor(def) {
+  constructor(def, modTiers) {
     this.def = def;
     this.mass = def.mass;
     this.drivetrain = def.drivetrain;
@@ -61,6 +61,22 @@ export class VehiclePhysics {
     const presetKey = CLASS_MAP[def.class] || 'coupe';
     const preset = GEAR_PRESETS[presetKey];
     const tuning = VEHICLE_PHYSICS[def.id] || VEHICLE_PHYSICS.bmw_m3;
+
+    // --- Apply modification bonuses ---
+    modTiers = modTiers || {};
+    const engineTier = modTiers.engine || 0;
+    const tiresTier = modTiers.tires || 0;
+    const suspTier = modTiers.suspension || 0;
+    const brakeTier = modTiers.brakes || 0;
+    const nitroTier = modTiers.nitro || 0;
+
+    const engineMod = engineTier > 0 ? VEHICLE_MODS.engine.tiers[engineTier - 1] : null;
+    const tiresMod = tiresTier > 0 ? VEHICLE_MODS.tires.tiers[tiresTier - 1] : null;
+    const suspMod = suspTier > 0 ? VEHICLE_MODS.suspension.tiers[suspTier - 1] : null;
+    const brakeMod = brakeTier > 0 ? VEHICLE_MODS.brakes.tiers[brakeTier - 1] : null;
+    const nitroMod = nitroTier > 0 ? VEHICLE_MODS.nitro.tiers[nitroTier - 1] : null;
+
+    this.modTiers = { engine: engineTier, tires: tiresTier, suspension: suspTier, brakes: brakeTier, nitro: nitroTier };
 
     this.position = new Vector3(0, 1, 0);
     this.velocity = new Vector3();
@@ -129,12 +145,31 @@ export class VehiclePhysics {
     this.diffLock = this.drivetrain === 'AWD' ? 0.30 :
                     this.drivetrain === '4WD' ? 0.40 :
                     this.styleIsMuscle() ? 0.25 : 0.15;
+
+    // --- Apply mod bonuses to base values ---
+    if (engineMod) {
+      this.torque *= engineMod.torqueMult;
+      this.power *= engineMod.powerMult;
+    }
+    if (suspMod) {
+      this.suspensionStiffness *= suspMod.stiffnessMult;
+      this.antiRoll *= suspMod.antiRollMult;
+    }
+    if (brakeMod) {
+      this.brakeBiasFront = Math.min(0.75, this.brakeBiasFront * 1.05); // slightly more front bias
+    }
+    if (nitroMod) {
+      this.maxNitro = 100 * nitroMod.nitroMult;
+    }
+    // Tire grip applied in setSurface via this.tireGripMult
+    this.tireGripMult = tiresMod ? tiresMod.gripMult : 1.0;
+    this.brakeMult = brakeMod ? brakeMod.brakeMult : 1.0;
   }
 
   styleIsMuscle() { return this.def.class === 'Muscle'; }
 
   setSurface(type) {
-    this.tireFriction = CONFIG.turf[type] || CONFIG.turf.asphalt;
+    this.tireFriction = (CONFIG.turf[type] || CONFIG.turf.asphalt) * this.tireGripMult;
   }
 
   getSpeedKmh() {
@@ -272,7 +307,7 @@ export class VehiclePhysics {
     for (const w of driveWheels) this.wheelForce[w] *= tcFactor;
 
     /* ---- Braking ---- */
-    const brakeTorque = brake * 7500;
+    const brakeTorque = brake * 7500 * this.brakeMult;
     const handbrakeTorque = handbrake * 11000;
     const frontBias = this.brakeBiasFront;
     const rearBias = 1 - frontBias;

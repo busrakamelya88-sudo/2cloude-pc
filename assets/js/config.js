@@ -170,5 +170,58 @@ export const VEHICLE_PHYSICS = {
   mitsubishi_evo: { suspension: 34, damping: 4.8, antiRoll: 1.05, weightBias: 0.55 }
 };
 
+/* -------------------------------------------------------------------------- */
+/* Vehicle modification system                                                */
+/*                                                                             */
+/* Mod types: engine, tires, suspension, brakes, nitro                         */
+/* Each has 3 tiers with increasing cost and effect. Applied multiplicatively  */
+/* to the base physics values in VehiclePhysics.                               */
+/* -------------------------------------------------------------------------- */
+
+export const VEHICLE_MODS = {
+  engine: {
+    name: 'Engine Tune',
+    tiers: [
+      { level: 1, cost: 15000, torqueMult: 1.10, powerMult: 1.05, desc: '+10% torque' },
+      { level: 2, cost: 40000, torqueMult: 1.25, powerMult: 1.12, desc: '+25% torque' },
+      { level: 3, cost: 90000, torqueMult: 1.45, powerMult: 1.20, desc: '+45% torque' },
+    ]
+  },
+  tires: {
+    name: 'Performance Tires',
+    tiers: [
+      { level: 1, cost: 10000, gripMult: 1.08, desc: '+8% grip' },
+      { level: 2, cost: 25000, gripMult: 1.18, desc: '+18% grip' },
+      { level: 3, cost: 55000, gripMult: 1.32, desc: '+32% grip' },
+    ]
+  },
+  suspension: {
+    name: 'Suspension',
+    tiers: [
+      { level: 1, cost: 12000, stiffnessMult: 1.15, antiRollMult: 1.10, desc: 'Stiffer suspension' },
+      { level: 2, cost: 30000, stiffnessMult: 1.35, antiRollMult: 1.25, desc: 'Sport suspension' },
+      { level: 3, cost: 65000, stiffnessMult: 1.60, antiRollMult: 1.45, desc: 'Race suspension' },
+    ]
+  },
+  brakes: {
+    name: 'Brakes',
+    tiers: [
+      { level: 1, cost: 8000, brakeMult: 1.15, desc: 'Better braking' },
+      { level: 2, cost: 20000, brakeMult: 1.35, desc: 'Sport brakes' },
+      { level: 3, cost: 45000, brakeMult: 1.60, desc: 'Race brakes' },
+    ]
+  },
+  nitro: {
+    name: 'Nitro System',
+    tiers: [
+      { level: 1, cost: 20000, nitroMult: 1.25, desc: 'Stronger boost' },
+      { level: 2, cost: 50000, nitroMult: 1.50, desc: 'High-flow nitrous' },
+      { level: 3, cost: 100000, nitroMult: 1.85, desc: 'Race nitrous' },
+    ]
+  }
+};
+
+export const MOD_TYPES = ['engine', 'tires', 'suspension', 'brakes', 'nitro'];
+
 export const DEFAULT_VEHICLE_ID = 'bmw_m3';
 export const STARTING_CREDITS = 50000;

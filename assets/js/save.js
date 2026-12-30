@@ -1,3 +1,5 @@
+import { MOD_TYPES } from './config.js';
+
 const SAVE_KEY = 'hwu_save';
 
 export class SaveSystem {
@@ -7,6 +9,7 @@ export class SaveSystem {
       owned: ['bmw_m3'],
       selected: 'bmw_m3',
       completed: [],
+      ownedMods: {},       // vehicleId -> { modType: tierLevel }
       settings: { quality: 'high', audio: true, masterVolume: 0.7 },
       progress: 0
     };
@@ -46,6 +49,24 @@ export class SaveSystem {
   own(id) { if (!this.owns(id)) this.data.owned.push(id); this.save(); }
   select(id) { this.data.selected = id; this.save(); }
   complete(raceId) { if (!this.data.completed.includes(raceId)) this.data.completed.push(raceId); this.save(); }
+
+  /* Mod ownership */
+  getModTier(vehicleId, modType) {
+    const v = this.data.ownedMods && this.data.ownedMods[vehicleId];
+    return v ? (v[modType] || 0) : 0;
+  }
+  getModTiersFor(vehicleId) {
+    const tiers = {};
+    MOD_TYPES.forEach(t => { tiers[t] = this.getModTier(vehicleId, t); });
+    return tiers;
+  }
+  setModTier(vehicleId, modType, tier) {
+    if (!this.data.ownedMods) this.data.ownedMods = {};
+    if (!this.data.ownedMods[vehicleId]) this.data.ownedMods[vehicleId] = {};
+    this.data.ownedMods[vehicleId][modType] = tier;
+    this.save();
+  }
+  canAfford(amt) { return this.data.credits >= amt; }
 }
 
 export const save = new SaveSystem();

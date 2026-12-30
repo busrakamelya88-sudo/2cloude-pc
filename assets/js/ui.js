@@ -1,3 +1,5 @@
+import { VEHICLE_MODS, MOD_TYPES } from './config.js';
+
 export class UI {
   constructor() {
     this.root = document.getElementById('ui-root');
@@ -59,12 +61,43 @@ export class UI {
   }
   setCredits(c) { this.creditsEl.textContent = c; }
 
-  showGarage(vehicles, owned, selected, onSelect, onBack) {
+  showGarage(vehicles, owned, selected, onSelect, onBack, save) {
     const list = document.getElementById('garage-list');
     list.innerHTML = '';
     this.menu.classList.add('hidden');
     document.getElementById('garage-menu').classList.remove('hidden');
-    this._garageHandlers = { onSelect, onBack };
+    this._garageHandlers = { onSelect, onBack, save };
+
+    // Build mod HTML for selected vehicle if owned
+    const selDef = vehicles.find(v => v.id === selected);
+    let modPanel = '';
+    if (selDef && owned.includes(selected)) {
+      const modHtml = MOD_TYPES.map(modType => {
+        const tier = save.getModTier(selected, modType);
+        const mod = VEHICLE_MODS[modType];
+        const nextTier = tier + 1;
+        const tierData = mod.tiers[nextTier - 1];
+        const ownedNext = tier >= nextTier;
+        const canAfford = tierData && save.canAfford(tierData.cost);
+        const installed = tier > 0 ? ` (L${tier} installed)` : '';
+        const btnDisabled = ownedNext || !tierData || !canAfford;
+        const btnLabel = ownedNext ? 'MAX' : (tierData ? `BUY L${nextTier} ${tierData.cost} cr` : 'MAX');
+        return `
+          <div style="display:flex;align-items:center;justify-content:space-between;padding:6px 10px;background:rgba(255,255,255,0.03);border-radius:4px;margin:4px 0;">
+            <span style="color:var(--text);font-size:0.85rem">${mod.name}${installed}</span>
+            <span style="color:var(--muted);font-size:0.75rem">${tierData ? tierData.desc : '—'}</span>
+            <button class="btn" data-mod="${modType}" data-vehicle="${selected}" ${btnDisabled ? 'disabled' : ''} style="font-size:0.7rem;padding:4px 8px">${btnLabel}</button>
+          </div>
+        `;
+      }).join('');
+      modPanel = `
+        <div style="margin-top:14px;padding-top:10px;border-top:1px solid rgba(255,255,255,0.15);">
+          <div style="color:var(--accent);font-weight:700;margin-bottom:6px">MODIFICATIONS — ${selDef.name}</div>
+          ${modHtml}
+        </div>
+      `;
+    }
+
     vehicles.forEach(v => {
       const ownedNow = owned.includes(v.id);
       const isSel = selected === v.id;
@@ -93,9 +126,38 @@ export class UI {
       }
       list.appendChild(row);
     });
+
+    // Insert mod panel after list
+    const modContainer = document.createElement('div');
+    modContainer.innerHTML = modPanel;
+    list.parentNode.insertBefore(modContainer, list.nextSibling);
+
+    // Wire mod purchase buttons
+    modContainer.querySelectorAll('button[data-mod]').forEach(btn => {
+      btn.onclick = (e) => {
+        e.preventDefault();
+        const vid = btn.dataset.vehicle;
+        const modType = btn.dataset.mod;
+        const tier = save.getModTier(vid, modType) + 1;
+        const tierData = VEHICLE_MODS[modType].tiers[tier - 1];
+        if (tierData && save.canAfford(tierData.cost) && this._garageHandlers.save) {
+          if (this._garageHandlers.save.spendCredits(tierData.cost)) {
+            this._garageHandlers.save.setModTier(vid, modType, tier);
+            this._garageHandlers.save.setCredits(save.get('credits'));
+            // Refresh garage
+            this.showGarage(vehicles, owned, selected, onSelect, onBack, save);
+          }
+        }
+      };
+    });
   }
 
-  hideGarage() { document.getElementById('garage-menu').classList.add('hidden'); }
+  hideGarage() {
+    document.getElementById('garage-menu').classList.add('hidden');
+    // Remove any mod panel
+    const existing = document.getElementById('garage-menu').nextElementSibling;
+    if (existing && existing.classList.contains('mod-panel')) existing.remove();
+  }
 
   setRaceInfo(progress, elapsed, lap, totalLaps, position) {
     this.raceHud.classList.remove('hidden');

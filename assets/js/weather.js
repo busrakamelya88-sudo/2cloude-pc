@@ -22,8 +22,19 @@ export class WeatherSystem {
     this.type = 'clear';
     this.intensity = 0;          // 0..1 within current type
     this.targetType = 'clear';
+    this.targetIntensity = 0;
     this.transition = 0;         // 0..1 transition progress
     this.transitionSpeed = 0.02;
+
+    // Wetness level: ramps up when raining, down when clear (persistent wet roads)
+    this.wetLevel = 0;
+    this.wetDryRate = 0.15;      // per second
+
+    // Lightning (storm only)
+    this.lightning = false;
+    this.lightningTimer = 0;
+    this.lightningInterval = 0;
+    this.lightningFlash = 0;
 
     // Particle system (rain + snow share one geometry)
     this.particleCount = 4000;
@@ -109,6 +120,32 @@ export class WeatherSystem {
       }
     }
 
+    // Wetness: ramps up when raining/snowing, slowly dries when clear
+    const raining = this.type === 'rain' || this.type === 'heavy_rain' || this.type === 'storm';
+    const snowing = this.type === 'snow';
+    const targetWet = (raining || snowing) ? this.intensity : 0;
+    if (targetWet > this.wetLevel) {
+      this.wetLevel += dt * this.wetDryRate * 2;
+    } else {
+      this.wetLevel -= dt * this.wetDryRate;
+    }
+    this.wetLevel = Math.max(0, Math.min(1, this.wetLevel));
+
+    // Lightning (storm only)
+    this.lightning = false;
+    if (this.type === 'storm' && this.intensity > 0.4) {
+      this.lightningTimer -= dt;
+      if (this.lightningTimer <= 0) {
+        this.lightning = true;
+        this.lightningFlash = 0.6 + Math.random() * 0.4;
+        this.lightningTimer = 3 + Math.random() * 6;
+      }
+    }
+    if (this.lightningFlash > 0) {
+      this.lightningFlash -= dt * 3;
+      if (this.lightningFlash < 0) this.lightningFlash = 0;
+    }
+
     // Update particle visibility & opacity based on weather
     const active = this.type === 'rain' || this.type === 'heavy_rain' || this.type === 'storm' || this.type === 'snow';
     const opacity = active ? (this.intensity * 0.5) : 0;
@@ -169,6 +206,15 @@ export class WeatherSystem {
     if (this.type === 'fog') mod *= 0.90;
     return surfaceBase * mod;
   }
+
+  /* Returns current wetness level (0..1) — persists after rain stops. */
+  getWetLevel() { return this.wetLevel; }
+
+  /* Returns lightning flash intensity (0..1) — nonzero during a flash. */
+  getLightningFlash() { return this.lightningFlash; }
+
+  /* Is lightning currently flashing? */
+  isLightning() { return this.lightning; }
 
   /* Returns sky/ambient color tint for current weather. */
   skyTint(baseHex) {
