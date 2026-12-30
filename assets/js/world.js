@@ -10,7 +10,7 @@ import * as THREE from './three/build/three.module.js';
 import { StreamingWorld, CELL_SIZE } from './streaming.js';
 import {
   REGIONS, REGION_ORDER, getActiveRegions, getPrimaryRegion,
-  blendTerrainColor, blendFog, regionAt
+  blendTerrainColor, blendFog, regionAt as calcRegionAt
 } from './regions.js';
 import { MAT } from './materials.js';
 
@@ -710,7 +710,7 @@ export class World {
     this.windTime += dt;
 
     // Update streaming
-    const region = regionAt(playerPos.x, playerPos.z);
+    const region = calcRegionAt(playerPos.x, playerPos.z);
     const loaded = this.streaming.update(playerPos.x, playerPos.z, region);
 
     // Animate water
@@ -789,7 +789,7 @@ export class World {
   }
 
   regionAt(x, z) {
-    return regionAt(x, z);
+    return calcRegionAt(x, z);
   }
 
   cleanup() {

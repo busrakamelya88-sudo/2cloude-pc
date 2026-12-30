@@ -150,6 +150,83 @@ export class AudioEngine {
     noise.start(t);
   }
 
+  /* Mechanical gear-shift clunk. Called on gear up/down. */
+  playGearShift() {
+    if (!this.ctx || this.muted) return;
+    const t = this.ctx.currentTime;
+    const osc = this.ctx.createOscillator();
+    osc.type = 'square';
+    osc.frequency.setValueAtTime(120 + Math.random() * 80, t);
+    const g = this.ctx.createGain();
+    g.gain.setValueAtTime(0.1, t);
+    g.gain.exponentialRampToValueAtTime(0.001, t + 0.12);
+    osc.connect(g); g.connect(this.ctx.destination);
+    osc.start(); osc.stop(t + 0.12);
+    // secondary click
+    const osc2 = this.ctx.createOscillator();
+    osc2.type = 'sine';
+    osc2.frequency.setValueAtTime(400, t);
+    const g2 = this.ctx.createGain();
+    g2.gain.setValueAtTime(0.05, t);
+    g2.gain.exponentialRampToValueAtTime(0.001, t + 0.08);
+    osc2.connect(g2); g2.connect(this.ctx.destination);
+    osc2.start(); osc2.stop(t + 0.08);
+  }
+
+  /* Exhaust backfire/pop on deceleration or gear shift. */
+  playExhaustPop() {
+    if (!this.ctx || this.muted) return;
+    const t = this.ctx.currentTime;
+    const osc = this.ctx.createOscillator();
+    osc.type = 'sawtooth';
+    osc.frequency.setValueAtTime(150 + Math.random() * 100, t);
+    const g = this.ctx.createGain();
+    g.gain.setValueAtTime(0.08, t);
+    g.gain.exponentialRampToValueAtTime(0.001, t + 0.15);
+    osc.connect(g); g.connect(this.ctx.destination);
+    osc.start(); osc.stop(t + 0.15);
+    const bufferSize = this.ctx.sampleRate * 0.08;
+    const buffer = this.ctx.createBuffer(1, bufferSize, this.ctx.sampleRate);
+    const data = buffer.getChannelData(0);
+    for (let i = 0; i < bufferSize; i++) data[i] = Math.random() * 2 - 1;
+    const noise = this.ctx.createBufferSource();
+    noise.buffer = buffer;
+    const ng = this.ctx.createGain();
+    ng.gain.setValueAtTime(0.06, t);
+    ng.gain.exponentialRampToValueAtTime(0.001, t + 0.1);
+    noise.connect(ng); ng.connect(this.ctx.destination);
+    noise.start(t);
+  }
+
+  /* Nitro whoosh / boost surge. */
+  playNitro() {
+    if (!this.ctx || this.muted) return;
+    const t = this.ctx.currentTime;
+    const osc = this.ctx.createOscillator();
+    osc.type = 'sawtooth';
+    osc.frequency.setValueAtTime(400, t);
+    osc.frequency.exponentialRampToValueAtTime(2200, t + 0.6);
+    const g = this.ctx.createGain();
+    g.gain.setValueAtTime(0.04, t);
+    g.gain.linearRampToValueAtTime(0.12, t + 0.6);
+    g.gain.exponentialRampToValueAtTime(0.001, t + 0.9);
+    osc.connect(g); g.connect(this.ctx.destination);
+    osc.start(); osc.stop(t + 0.9);
+    // noise whoosh
+    const bufferSize = this.ctx.sampleRate * 0.9;
+    const buffer = this.ctx.createBuffer(1, bufferSize, this.ctx.sampleRate);
+    const data = buffer.getChannelData(0);
+    for (let i = 0; i < bufferSize; i++) data[i] = (Math.random() * 2 - 1) * (1 - i / bufferSize);
+    const noise = this.ctx.createBufferSource();
+    noise.buffer = buffer;
+    const ng = this.ctx.createGain();
+    ng.gain.setValueAtTime(0.05, t);
+    ng.gain.linearRampToValueAtTime(0.15, t + 0.6);
+    ng.gain.exponentialRampToValueAtTime(0.001, t + 0.9);
+    noise.connect(ng); ng.connect(this.ctx.destination);
+    noise.start(t);
+  }
+
   startAmbience() {
     if (!this.ctx || this.muted) return;
     const ctx = this.ctx;

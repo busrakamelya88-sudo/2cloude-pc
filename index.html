@@ -32,6 +32,10 @@
   .credits .l{font-size:0.7rem;text-transform:uppercase;letter-spacing:1.5px;color:var(--muted)}
   .credits .v{color:var(--accent);font-weight:900}
   .controls-hint{position:absolute;bottom:44px;left:50%;transform:translateX(-50%);color:var(--muted);font-size:0.72rem;text-transform:uppercase;letter-spacing:2px;text-align:center;backdrop-filter:blur(4px);padding:6px 14px;border-radius:4px;border:1px solid rgba(0,229,255,0.15)}
+  .race{position:absolute;top:110px;left:50%;transform:translateX(-50%);display:flex;flex-direction:column;align-items:center;gap:6px;pointer-events:none;backdrop-filter:blur(8px);padding:12px 24px;border-radius:8px;border:1px solid rgba(0,229,255,0.35);background:rgba(10,15,22,0.7)}
+  .race .l{font-size:0.65rem;text-transform:uppercase;letter-spacing:1.5px;color:var(--muted)}
+  .race .v{font-size:1.5rem;font-weight:900;color:var(--accent);text-shadow:0 0 10px rgba(0,229,255,0.4)}
+  #race-result{pointer-events:auto}
 </style>
 </head>
 <body>
@@ -43,8 +47,14 @@
     <button class="btn" id="continue-btn">CONTINUE</button>
     <button class="btn" id="garage-btn">GARAGE</button>
     <button class="btn" id="settings-btn">SETTINGS</button>
+    <button class="btn" id="events-btn">EVENTS</button>
     <button class="btn" id="exit-btn">EXIT</button>
     <div class="subtitle">A AAA open-world racing experience powered by Three.js &bull; W/A/S/D drive &bull; SPACE handbrake &bull; SHIFT/CTRL gears &bull; C camera &bull; R reset &bull; ESC pause</div>
+  </div>
+  <div id="events-menu" class="panel hidden">
+    <div class="logo">RACE EVENTS</div>
+    <div id="events-list" style="display:flex;flex-direction:column;gap:8px;max-width:500px"></div>
+    <button class="btn" id="events-back" style="margin-top:20px">BACK</button>
   </div>
   <div id="hud" class="hud hidden">
     <div class="row">
@@ -56,8 +66,23 @@
       <div class="g"><div class="l">POSITION</div><div class="v" id="position">1</div></div>
       <div class="g"><div class="l">DAMAGE</div><div class="v" id="damage">0</div></div>
     </div>
+    <div id="race-hud" class="race hidden">
+      <div class="l">EVENT</div>
+      <div class="v" id="race-event">--</div>
+      <div style="display:flex;gap:14px;align-items:center">
+        <div class="g" style="min-width:110px"><div class="l">LAP</div><div class="v" id="race-lap">1</div><div class="l" id="race-lap-total">/ 1</div></div>
+        <div class="g" style="flex:1"><div class="l">CHECKPOINT</div><div class="v" id="race-cp">0</div><div class="l" id="race-cp-total">/ 0</div></div>
+        <div class="g"><div class="l">TIME</div><div class="v" id="race-time">0.0</div></div>
+      </div>
+    </div>
   </div>
   <div class="nitro"><div class="fill" id="nitro-fill"></div></div>
+  <div id="race-result" class="panel hidden">
+    <div style="font-size:2rem;font-weight:900;letter-spacing:3px;color:var(--accent);text-transform:uppercase;margin-bottom:0.5rem">RACE FINISHED</div>
+    <div style="font-size:1.2rem;color:#8899aa;margin-bottom:1.2rem">Reward: <span id="result-reward" style="color:var(--accent)">0</span> cr &nbsp;|&nbsp; Time: <span id="result-time" style="color:var(--accent)">0.0</span>s &nbsp;|&nbsp; Position: <span id="result-pos" style="color:var(--accent)">1</span></div>
+    <button class="btn" id="result-continue">CONTINUE</button>
+  </div>
+</div>
   <div class="credits"><div class="l">CREDITS</div><div class="v" id="credits">0</div></div>
   <div class="pause"><div style="font-size:1.5rem;letter-spacing:4px;color:var(--accent);text-transform:uppercase">PAUSED</div><button class="btn" id="resume-btn">RESUME</button></div>
   <div class="controls-hint" id="controls-hint">W A S D — Drive &nbsp;|&nbsp; SPACE Handbrake &nbsp;|&nbsp; SHIFT/CTRL Gears &nbsp;|&nbsp; C Camera &nbsp;|&nbsp; R Reset &nbsp;|&nbsp; ESC Pause</div>

@@ -12,11 +12,17 @@ import { CameraSystem } from './camera.js';
 import { ui } from './ui.js';
 import { save } from './save.js';
 import { REGIONS } from './regions.js';
+import { racing } from './racing.js';
 
 let renderer, scene, camera, composer, bloomPass;
 let clock, delta = 0;
 let world, weatherSys, playerPhys, playerVisual, cameraSys;
 let headlightL, headlightR;
+let checkpointMeshes = [];
+let isRacing = false;
+let lastGear = 1;
+let lastThrottle = 0;
+let lastRpm = 0;
 let input = { throttle: 0, brake: 0, steer: 0, handbrake: false, gearUp: false, gearDown: false, nitro: false };
 let gameState = 'menu';
 let lastTime = 0;
@@ -111,6 +117,86 @@ function spawnPlayer() {
   }
   ui.setCredits(save.get('credits'));
   return { phys, visual };
+}
+
+function createCheckpointVisuals(cps) {
+  checkpointMeshes.forEach(m => scene.remove(m));
+  checkpointMeshes = [];
+  const ringGeo = new THREE.RingGeometry(20, 24, 32);
+  ringGeo.rotateX(Math.PI / 2);
+  const ringMat = new THREE.MeshBasicMaterial({ color: 0x00e5ff, transparent: true, opacity: 0.6, side: THREE.DoubleSide });
+  for (const cp of cps) {
+    const ring = new THREE.Mesh(ringGeo, ringMat);
+    ring.position.set(cp.x, 0.5, cp.z);
+    ring.castShadow = false; ring.receiveShadow = false;
+    scene.add(ring);
+    checkpointMeshes.push(ring);
+    // height marker
+    const marker = new THREE.Mesh(new THREE.CylinderGeometry(1, 1, 6, 8), new THREE.MeshBasicMaterial({ color: 0x00e5ff }));
+    marker.position.set(cp.x, 3.5, cp.z);
+    scene.add(marker);
+    checkpointMeshes.push(marker);
+  }
+}
+
+function clearCheckpointVisuals() {
+  checkpointMeshes.forEach(m => scene.remove(m));
+  checkpointMeshes = [];
+}
+
+function startRace(eventId) {
+  const ev = racing.startRace(eventId);
+  if (!ev) return;
+  racing.onFinish = (reward, elapsed, position) => {
+    if (reward > 0) {
+      save.addCredits(reward);
+      save.complete(ev.id);
+      ui.setCredits(save.get('credits'));
+      ui.showRaceResult(reward, elapsed, position);
+    }
+  };
+  racing.onLap = (lap, total) => {
+    if (lap > total) racing.finishRace();
+  };
+  isRacing = true;
+  createCheckpointVisuals(ev.checkpoints);
+  ui.showHud();
+  ui.showRaceHud();
+  ui.setRaceEvent(ev.name);
+}
+
+function finishCurrentRace() {
+  const reward = racing.finishRace();
+  if (reward > 0) {
+    save.addCredits(reward);
+    ui.setCredits(save.get('credits'));
+  }
+  isRacing = false;
+  clearCheckpointVisuals();
+}
+
+function showEventsMenu() {
+  const list = document.getElementById('events-list');
+  list.innerHTML = '';
+  const evts = racing.getEvents();
+  evts.forEach(ev => {
+    const done = save.data.completed && save.data.completed.includes(ev.id);
+    const btn = document.createElement('button');
+    btn.className = 'btn';
+    btn.textContent = (done ? '[DONE] ' : '') + ev.name + '  ·  ' + ev.reward + ' cr';
+    btn.onclick = () => {
+      document.getElementById('events-menu').classList.add('hidden');
+      startRace(ev.id);
+      ui.setRaceEvent(ev.name);
+    };
+    list.appendChild(btn);
+  });
+  document.getElementById('events-menu').classList.remove('hidden');
+  document.getElementById('main-menu').classList.add('hidden');
+  document.getElementById('events-back').onclick = () => {
+    document.getElementById('events-menu').classList.add('hidden');
+    document.getElementById('main-menu').classList.remove('hidden');
+  };
 }
 
 function updateLighting() {
@@ -304,6 +390,46 @@ function loop(time) {
       ui.setGear(res.gear);
       ui.setNitro(res.nitro);
       ui.setDamage(res.damage);
+
+      // --- Audio events: gear shift, exhaust pop, nitro, tire screech ---
+      if (res.gear !== lastGear && res.gear >= 1) {
+        audio.playGearShift();
+        // occasional exhaust pop on shift
+        if (Math.random() < 0.35) audio.playExhaustPop();
+        lastGear = res.gear;
+      }
+      // Exhaust pop on hard deceleration (off throttle, high RPM)
+      if (input.throttle === 0 && input.brake > 0.3 && lastRpm > 5500 && Math.random() < 0.15) {
+        audio.playExhaustPop();
+      }
+      // Nitro whoosh
+      if (input.nitro && res.nitro > 0 && Math.random() < 0.02) {
+        audio.playNitro();
+      }
+      // Tire screech on slip
+      const maxSlip = playerPhys.slip ? Math.max(...playerPhys.slip.map(Math.abs)) : 0;
+      if (maxSlip > 0.25) {
+        audio.playSqueal(Math.min(1, maxSlip));
+      }
+      lastThrottle = input.throttle;
+      lastRpm = res.rpm;
+
+      // Race checkpoint + HUD
+      if (isRacing) {
+        const cp = racing.getCurrentCheckpoint();
+        if (cp) {
+          racing.passCheckpoint(playerPhys.position);
+          if (racing.raceFinished) {
+            finishCurrentRace();
+          } else {
+            const prog = racing.getProgress();
+            const elapsed = racing.getElapsed();
+            ui.setRaceInfo(prog, elapsed, racing.currentLap, racing.totalLaps, racing.position);
+          }
+        }
+      } else {
+        ui.setRaceInfo(0, 0, 1, 1, 1);
+      }
     }
   } else if (gameState === 'menu') {
     cameraSys.update(delta, { position: new THREE.Vector3(0, 5, -12), forward: new THREE.Vector3(0, 0, 1), right: new THREE.Vector3(1, 0, 0), up: new THREE.Vector3(0, 1, 0), speed: 0, brakeForce: 0, steering: 0, wheelForce: 0, suspensionCompression: [0,0,0,0] });
@@ -328,7 +454,15 @@ function init() {
   world.init();
   world.spawnTraffic(24);
   setupInput();
-  ui.bind({ onPlay: startGame, onContinue: startGame });
+  ui.bind({
+    onPlay: startGame,
+    onContinue: startGame,
+    onGarage: () => { ui.showMenu(); },
+    onSettings: () => { ui.showMenu(); },
+    onEvents: () => { showEventsMenu(); },
+    onExit: () => { ui.showMenu(); },
+    onResultContinue: () => { ui.hideRaceResult(); ui.showMenu(); }
+  });
   document.getElementById('resume-btn').onclick = () => { gameState = 'play'; ui.togglePause(false); };
   ui.showMenu();
   audio.init().then(() => {
