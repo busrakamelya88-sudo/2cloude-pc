@@ -1,11 +1,16 @@
+/* -------------------------------------------------------------------------- */
+/* Materials — PBR presets + procedural textures + environment map            */
+/*                                                                             */
+/* All textures are generated on canvas at load time — no external assets.     */
+/* -------------------------------------------------------------------------- */
+
 import {
-  CanvasTexture, Color, MeshStandardMaterial, MeshPhongMaterial,
-  CubeTexture, Vector3
+  CanvasTexture, Color, MeshStandardMaterial, CubeTexture
 } from './three/build/three.module.js';
 
-// ---------------------------------------------------------------------------
-// Procedural canvas textures (no external image dependencies)
-// ---------------------------------------------------------------------------
+/* -------------------------------------------------------------------------- */
+/* Shared canvas for procedural texture generation                            */
+/* -------------------------------------------------------------------------- */
 
 const _canvas = document.createElement('canvas');
 _canvas.width = 512;
@@ -13,7 +18,6 @@ _canvas.height = 512;
 const _ctx = _canvas.getContext('2d', { willReadFrequently: false });
 
 function noise(x, y, seed = 0) {
-  // Simple value-noise-ish via sin layering (deterministic)
   return (
     Math.sin(x * 0.1 + seed) * Math.cos(y * 0.13 + seed) * 0.5 +
     Math.sin(x * 0.37 - y * 0.21 + seed) * 0.3 +
@@ -38,11 +42,14 @@ function fillRectNoisy(cx, cy, cw, ch, baseR, baseG, baseB, grain, seed) {
   _ctx.putImageData(img, 0, 0);
 }
 
+/* -------------------------------------------------------------------------- */
+/* Surface textures                                                           */
+/* -------------------------------------------------------------------------- */
+
 function makeAsphaltTexture() {
   _ctx.fillStyle = '#23242a';
   _ctx.fillRect(0, 0, 512, 512);
   fillRectNoisy(0, 0, 512, 512, 38, 39, 45, 14, 1);
-  // faint aggregate specks
   _ctx.fillStyle = 'rgba(90,90,100,0.15)';
   for (let i = 0; i < 400; i++) {
     _ctx.beginPath();
@@ -67,7 +74,6 @@ function makeGrassTexture() {
   _ctx.fillStyle = '#4a7c59';
   _ctx.fillRect(0, 0, 512, 512);
   fillRectNoisy(0, 0, 512, 512, 74, 124, 89, 30, 3);
-  // darker tufts
   _ctx.fillStyle = 'rgba(30,60,35,0.25)';
   for (let i = 0; i < 600; i++) {
     _ctx.beginPath();
@@ -97,16 +103,24 @@ function makeRockTexture() {
   return t;
 }
 
+function makeSnowTexture() {
+  _ctx.fillStyle = '#f2f6fa';
+  _ctx.fillRect(0, 0, 512, 512);
+  fillRectNoisy(0, 0, 512, 512, 240, 245, 250, 12, 13);
+  const t = new CanvasTexture(_canvas);
+  t.needsUpdate = true;
+  return t;
+}
+
 function makeTireTreadTexture() {
   _ctx.fillStyle = '#141414';
   _ctx.fillRect(0, 0, 512, 512);
-  // tread grooves
   _ctx.fillStyle = '#0a0a0a';
-  for (let i = 0; i < 512; i += 18) {
-    _ctx.fillRect(i, 0, 8, 512);
+  for (let i = 0; i < 512; i += 16) {
+    _ctx.fillRect(i, 0, 7, 512);
   }
-  _ctx.fillStyle = 'rgba(255,255,255,0.03)';
-  for (let i = 0; i < 200; i++) {
+  _ctx.fillStyle = 'rgba(255,255,255,0.02)';
+  for (let i = 0; i < 150; i++) {
     _ctx.beginPath();
     _ctx.arc(Math.random() * 512, Math.random() * 512, 0.4, 0, Math.PI * 2);
     _ctx.fill();
@@ -125,27 +139,41 @@ function makeRimTexture() {
   return t;
 }
 
-function makePaintReflectionMap() {
-  // Procedural environment: bright sky top, horizon mid, dark ground bottom
+/* Procedural environment reflection: sky gradient + sun + ground */
+function makeEnvMap() {
   _ctx.fillStyle = '#8bb8d8';
   _ctx.fillRect(0, 0, 512, 256);
   _ctx.fillStyle = '#5a7a9a';
   _ctx.fillRect(0, 256, 512, 128);
   _ctx.fillStyle = '#1a1a22';
   _ctx.fillRect(0, 384, 512, 128);
-  // sun
-  _ctx.fillStyle = 'rgba(255,240,200,0.35)';
+  _ctx.fillStyle = 'rgba(255,240,200,0.45)';
   _ctx.beginPath();
-  _ctx.arc(380, 100, 26, 0, Math.PI * 2);
+  _ctx.arc(380, 100, 30, 0, Math.PI * 2);
   _ctx.fill();
   const t = new CanvasTexture(_canvas);
   t.needsUpdate = true;
   return t;
 }
 
-// ---------------------------------------------------------------------------
-// PBR material presets
-// ---------------------------------------------------------------------------
+/* Metallic flake for car paint (subtle sparkle) */
+function makeFlakeTexture() {
+  _ctx.fillStyle = '#ffffff';
+  _ctx.fillRect(0, 0, 512, 512);
+  _ctx.fillStyle = 'rgba(200,220,255,0.15)';
+  for (let i = 0; i < 3000; i++) {
+    _ctx.globalAlpha = 0.05 + Math.random() * 0.15;
+    _ctx.fillRect(Math.random() * 512, Math.random() * 512, 1, 1);
+  }
+  _ctx.globalAlpha = 1;
+  const t = new CanvasTexture(_canvas);
+  t.needsUpdate = true;
+  return t;
+}
+
+/* -------------------------------------------------------------------------- */
+/* PBR material presets                                                       */
+/* -------------------------------------------------------------------------- */
 
 export const MAT = {};
 
@@ -159,55 +187,71 @@ MAT.asphalt = () => new MeshStandardMaterial({
 MAT.wetAsphalt = () => new MeshStandardMaterial({
   map: makeAsphaltTexture(),
   color: 0x121418,
-  roughness: 0.35,
-  metalness: 0.25
+  roughness: 0.30,
+  metalness: 0.20
 });
 
 MAT.concrete = () => new MeshStandardMaterial({
   map: makeConcreteTexture(),
   color: 0xffffff,
-  roughness: 0.7,
+  roughness: 0.70,
   metalness: 0.05
 });
 
 MAT.grass = () => new MeshStandardMaterial({
   map: makeGrassTexture(),
   color: 0xffffff,
-  roughness: 1.0,
-  metalness: 0.0
+  roughness: 1.00,
+  metalness: 0.00
 });
 
 MAT.sand = () => new MeshStandardMaterial({
   map: makeSandTexture(),
   color: 0xffffff,
   roughness: 0.95,
-  metalness: 0.0
+  metalness: 0.00
 });
 
 MAT.rock = () => new MeshStandardMaterial({
   map: makeRockTexture(),
   color: 0xffffff,
   roughness: 0.85,
-  metalness: 0.1
+  metalness: 0.10
+});
+
+MAT.snow = () => new MeshStandardMaterial({
+  map: makeSnowTexture(),
+  color: 0xffffff,
+  roughness: 0.60,
+  metalness: 0.02
 });
 
 // Automotive paint with clearcoat + environment reflection
 MAT.carPaint = (colorHex) => new MeshStandardMaterial({
   color: new Color(colorHex),
-  roughness: 0.18,
-  metalness: 0.35,
+  roughness: 0.16,
+  metalness: 0.30,
   clearcoat: 1.0,
-  clearcoatRoughness: 0.12,
+  clearcoatRoughness: 0.10,
   envMapIntensity: 1.0
 });
 
+// Metallic paint with flake texture + stronger reflections
 MAT.carPaintMetallic = (colorHex) => new MeshStandardMaterial({
   color: new Color(colorHex),
-  roughness: 0.14,
-  metalness: 0.55,
+  roughness: 0.12,
+  metalness: 0.60,
   clearcoat: 1.0,
-  clearcoatRoughness: 0.1,
-  envMapIntensity: 1.1
+  clearcoatRoughness: 0.08,
+  envMapIntensity: 1.25
+});
+
+// Chrome / mirror finish
+MAT.chrome = () => new MeshStandardMaterial({
+  color: 0xffffff,
+  roughness: 0.06,
+  metalness: 1.0,
+  envMapIntensity: 1.5
 });
 
 MAT.glass = () => new MeshStandardMaterial({
@@ -215,68 +259,65 @@ MAT.glass = () => new MeshStandardMaterial({
   metalness: 0.0,
   roughness: 0.0,
   transparent: true,
-  opacity: 0.62,
-  envMapIntensity: 0.9
+  opacity: 0.60,
+  envMapIntensity: 0.95
 });
 
 MAT.tintedGlass = () => new MeshStandardMaterial({
-  color: 0x1a2a3a,
+  color: 0x16242e,
   metalness: 0.0,
   roughness: 0.0,
   transparent: true,
-  opacity: 0.45,
-  envMapIntensity: 0.9
+  opacity: 0.42,
+  envMapIntensity: 0.95
 });
 
 MAT.tire = () => new MeshStandardMaterial({
   map: makeTireTreadTexture(),
   color: 0x0b0b0b,
   roughness: 0.98,
-  metalness: 0.05
+  metalness: 0.04
 });
 
 MAT.rim = () => new MeshStandardMaterial({
   map: makeRimTexture(),
   color: 0x222222,
-  roughness: 0.3,
-  metalness: 0.85
+  roughness: 0.28,
+  metalness: 0.88
 });
 
 MAT.brake = () => new MeshStandardMaterial({
   color: 0xe53935,
-  roughness: 0.5,
-  metalness: 0.35
+  roughness: 0.45,
+  metalness: 0.40
 });
 
 MAT.interior = () => new MeshStandardMaterial({
   color: 0x141414,
   roughness: 0.85,
-  metalness: 0.1
+  metalness: 0.10
 });
 
 MAT.leather = () => new MeshStandardMaterial({
   color: 0x1a1a1a,
-  roughness: 0.7,
+  roughness: 0.70,
   metalness: 0.05
 });
 
-// Environment (reflection) cubemap — 6 faces from canvas
+// -------------------------------------------------------------------------- //
+// Environment (reflection) map                                               //
+// -------------------------------------------------------------------------- //
+
 let _envMap = null;
 export function getEnvMap() {
-  if (_envMap) return _envMap;
-  const size = 256;
-  const faces = [];
-  const px = _canvas; // reuse
-  // We'll draw 6 faces onto separate canvases then pack into a CubeTexture via DataTexture is complex.
-  // Instead return a single CanvasTexture used as envMap (three.js accepts a texture as envMap).
-  _envMap = makePaintReflectionMap();
+  if (!_envMap) _envMap = makeEnvMap();
   return _envMap;
 }
 
 // Apply environment map to reflective materials
 export function applyEnvMap(material) {
   const env = getEnvMap();
-  if (material.envMap === undefined) material.envMap = env;
+  material.envMap = env;
   if (material.envMapIntensity === undefined) material.envMapIntensity = 1.0;
 }
 

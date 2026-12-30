@@ -29,7 +29,7 @@ let lastTime = 0;
 let accumulated = 0;
 let surface = 'asphalt';
 let timeOfDay = 0.45;
-let dirLight, ambientLight, hemiLight;
+let dirLight, ambientLight, hemiLight, fillLight;
 
 function initThree() {
   const container = document.getElementById('game-container');
@@ -45,31 +45,40 @@ function initThree() {
   renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
   renderer.shadowMap.enabled = true;
   renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+  renderer.outputColorSpace = THREE.SRGBColorSpace;
+  renderer.toneMapping = THREE.ACESFilmicToneMapping;
+  renderer.toneMappingExposure = 1.1;
   container.appendChild(renderer.domElement);
 
   // Lights
-  ambientLight = new THREE.AmbientLight(0x404055, 0.5);
+  ambientLight = new THREE.AmbientLight(0x404055, 0.4);
   scene.add(ambientLight);
-  dirLight = new THREE.DirectionalLight(0xffffff, 1.4);
+  dirLight = new THREE.DirectionalLight(0xffffff, 1.6);
   dirLight.position.set(200, 300, 100);
   dirLight.castShadow = true;
   dirLight.shadow.mapSize.width = 2048;
   dirLight.shadow.mapSize.height = 2048;
   dirLight.shadow.camera.near = 50;
   dirLight.shadow.camera.far = 1500;
-  dirLight.shadow.camera.left = -700;
-  dirLight.shadow.camera.right = 700;
-  dirLight.shadow.camera.top = 700;
-  dirLight.shadow.camera.bottom = -700;
+  dirLight.shadow.camera.left = -800;
+  dirLight.shadow.camera.right = 800;
+  dirLight.shadow.camera.top = 800;
+  dirLight.shadow.camera.bottom = -800;
   dirLight.shadow.bias = -0.0005;
+  dirLight.shadow.normalBias = 0.02;
   scene.add(dirLight);
-  hemiLight = new THREE.HemisphereLight(0x88aadd, 0x222244, 0.6);
+  // Fill light from opposite side for softer shadows
+  fillLight = new THREE.DirectionalLight(0x4a5a7a, 0.35);
+  fillLight.position.set(-200, 150, -100);
+  fillLight.castShadow = false;
+  scene.add(fillLight);
+  hemiLight = new THREE.HemisphereLight(0x88aadd, 0x222244, 0.5);
   scene.add(hemiLight);
 
   // Composer + bloom
   composer = new EffectComposer(renderer);
   composer.addPass(new RenderPass(scene, camera));
-  bloomPass = new UnrealBloomPass(new THREE.Vector2(window.innerWidth, window.innerHeight), 0.7, 0.4, 0.85);
+  bloomPass = new UnrealBloomPass(new THREE.Vector2(window.innerWidth, window.innerHeight), 0.85, 0.45, 0.9);
   composer.addPass(bloomPass);
 
   window.addEventListener('resize', onResize);
@@ -210,23 +219,27 @@ function showGarage() {
 }
 
 function updateLighting() {
-  // Day/night cycle
+  // Day/night cycle with smooth sinusoidal curves
   const t = timeOfDay;
   const angle = t * Math.PI * 2;
   const sunX = Math.sin(angle) * 400;
   const sunY = Math.cos(angle) * 400;
   dirLight.position.set(sunX, sunY, 150);
-  const night = t > 0.6 || t < 0.3;
+
+  // Smooth day/night: peak sun at t=0.5, night at t=0 and t=1
+  const sunHeight = Math.sin(Math.PI * t); // 1 at noon, 0 at midnight
+  const night = t > 0.65 || t < 0.25;
+  const duskDawn = !night && sunHeight < 0.3;
 
   // Region-based base colors blended at player position
   let baseSky = night ? 0x050710 : 0x8bb8d8;
   let baseFog = night ? 0x050710 : 0x111a22;
-  let baseAmbient = night ? 0x151515 : 0x505560;
-  let baseHemi = night ? 0x223355 : 0x88aadd;
+  let baseAmbient = night ? 0x10101a : 0x505560;
+  let baseHemi = night ? 0x1a2a44 : 0x88aadd;
   let baseSun = night ? 0x4466aa : 0xffffff;
-  let baseSunInt = night ? 0.05 : 1.4;
-  let baseAmbInt = night ? 0.15 : 0.5;
-  let baseHemiInt = night ? 0.3 : 0.6;
+  let baseSunInt = night ? 0.02 : (1.4 * Math.pow(sunHeight, 0.5));
+  let baseAmbInt = night ? 0.10 : (0.5 * Math.pow(sunHeight, 0.3));
+  let baseHemiInt = night ? 0.20 : (0.6 * Math.pow(sunHeight, 0.4));
 
   if (world && world.regionAt) {
     const reg = world.regionAt(playerPhys.position.x, playerPhys.position.z);
@@ -236,7 +249,7 @@ function updateLighting() {
         baseSky = night ? 0x050710 : r.sunlight;
         baseFog = r.fogColor;
         baseAmbient = r.ambient;
-        baseHemi = night ? 0x223355 : 0x88aadd;
+        baseHemi = night ? 0x1a2a44 : 0x88aadd;
         baseSun = night ? 0x4466aa : r.sunlight;
       }
     }
@@ -267,6 +280,15 @@ function updateLighting() {
   dirLight.color.setHex(baseSun);
   hemiLight.color.setHex(baseHemi);
   ambientLight.color.setHex(baseAmbient);
+
+  // Fill light: brighter at night, off at noon
+  fillLight.intensity = night ? 0.45 : (duskDawn ? 0.20 : 0.05);
+
+  // Bloom: stronger at night for headlight glow
+  if (bloomPass) {
+    bloomPass.strength = night ? 1.4 : (duskDawn ? 1.0 : 0.85);
+    bloomPass.threshold = night ? 0.35 : (duskDawn ? 0.45 : 0.55);
+  }
 
   const raining = weatherSys && (weatherSys.getType() === 'rain' || weatherSys.getType() === 'heavy_rain' || weatherSys.getType() === 'storm');
   playerVisual.setLights(night || raining);
@@ -332,7 +354,10 @@ function audioLoop() {
   if (!eng) return;
   const kmh = playerPhys.getSpeedKmh();
   const wtype = weatherSys ? weatherSys.getType() : 'clear';
-  audio.updateEngine(eng, playerPhys.engineRPM, playerPhys.wheelForce > 0 ? 1 : 0, playerPhys.gear, playerPhys.turbo, kmh);
+  const anyDrive = playerPhys.wheelForce.some(f => Math.abs(f) > 10);
+  const maxSlip = playerPhys.slip ? Math.max(...playerPhys.slip.map(Math.abs)) : 0;
+  audio.updateEngine(eng, playerPhys.engineRPM, anyDrive ? 1 : 0, playerPhys.gear, playerPhys.turbo, kmh);
+  audio.updateTireNoise(kmh, maxSlip, surface);
   audio.setAmbience(kmh, wtype);
 }
 
@@ -346,27 +371,27 @@ function loop(time) {
   if (gameState === 'play') {
     while (accumulated >= CONFIG.fixedTimeStep) {
       timeOfDay = (timeOfDay + CONFIG.fixedTimeStep * 0.02) % 1;
-      // Determine surface with weather friction modifier
+      // Determine surface with weather friction modifier (applied BEFORE physics step)
       let surf = 'asphalt';
       if (weatherSys) {
-        // Snow region -> snow surface
         const reg = world.regionAt(playerPhys.position.x, playerPhys.position.z);
         if (reg) {
           if (reg.id === 'snow') surf = 'snow';
           else if (reg.id === 'desert') surf = 'sand';
           else if (reg.id === 'forest') surf = 'grass';
-          else if (reg.id === 'coast' && Math.random() < 0.01) surf = 'sand'; // beach areas
+          else if (reg.id === 'coast' && Math.random() < 0.01) surf = 'sand';
         }
         if (weatherSys.getType() === 'rain' || weatherSys.getType() === 'heavy_rain' || weatherSys.getType() === 'storm') {
           if (surf === 'asphalt') surf = 'wetAsphalt';
         }
         if (weatherSys.getType() === 'snow') surf = 'snow';
       }
-      const res = playerPhys.update(CONFIG.fixedTimeStep, input, surf);
-      // Apply weather friction modifier
+      // Set base friction from surface, then apply weather modifier
+      playerPhys.setSurface(surf);
       if (weatherSys) {
         playerPhys.tireFriction = weatherSys.surfaceFrictionModifier(playerPhys.tireFriction);
       }
+      const res = playerPhys.update(CONFIG.fixedTimeStep, input, surf);
       accumulated -= CONFIG.fixedTimeStep;
       // Sync mesh heading to physics forward vector
       const heading = Math.atan2(playerPhys.forward.x, playerPhys.forward.z);
@@ -386,7 +411,7 @@ function loop(time) {
         headlightL.target.updateMatrixWorld();
         headlightR.target.updateMatrixWorld();
       }
-      playerVisual.updateWheels(playerPhys.steering, res.speed / 60);
+      playerVisual.updateWheels(playerPhys.steering, res.forwardSpeed / 60);
       playerVisual.setSuspension(playerPhys.suspensionCompression);
       // Brake lights
       if (input.brake > 0.15 || input.handbrake) playerVisual.setBrakeLights(true);

@@ -141,7 +141,7 @@ export class World {
   /* ------------------------------------------------------------------ */
 
   _buildTerrainPatch(wx, wz, region) {
-    const res = 24; // resolution per cell patch
+    const res = 32; // higher resolution per cell patch
     const size = CELL_SIZE;
     const geo = new THREE.PlaneGeometry(size, size, res, res);
     geo.rotateX(-Math.PI / 2);
@@ -159,19 +159,25 @@ export class World {
       v.fromBufferAttribute(pos, i);
       const x = v.x, z = v.z;
 
-      // Blend region height
+      // Multi-octave height noise per region
       let h = 0;
-      h += Math.sin(x * 0.002 + z * 0.0015) * 5 * region.heightScale;
-      h += Math.sin(x * 0.007 + z * 0.005) * 2.5 * region.heightScale;
-      h += Math.sin(x * 0.019) * 1.5 * region.heightScale;
-      h += Math.sin(z * 0.011 + x * 0.006) * 1.0 * region.heightScale;
+      h += Math.sin(x * 0.002 + z * 0.0015) * 6 * region.heightScale;
+      h += Math.sin(x * 0.007 + z * 0.005 + 1.7) * 3 * region.heightScale;
+      h += Math.sin(x * 0.019) * 2 * region.heightScale;
+      h += Math.sin(z * 0.011 + x * 0.006 + 2.3) * 1.5 * region.heightScale;
+      h += Math.sin(x * 0.041 + z * 0.031) * 0.8 * region.heightScale;
 
-      // Distance from region center affects height
+      // Distance from region center affects height (regions are hills/valleys)
       const regionCenter = region.center;
       const d = Math.sqrt((x - regionCenter.x) ** 2 + (z - regionCenter.z) ** 2) / region.radius;
-      h *= Math.max(0, 1 - d * 0.5);
+      h *= Math.max(0, 1 - d * 0.6);
 
-      // City: flatten near roads (simplified: just lower amplitude)
+      // City: flatten near center (roads)
+      if (region.id === 'city' || region.id === 'racing') {
+        const cityD = Math.sqrt((x - regionCenter.x) ** 2 + (z - regionCenter.z) ** 2);
+        if (cityD < region.radius * 0.4) h *= 0.25;
+      }
+
       v.y = h;
       pos.setXYZ(i, v.x, v.y, v.z);
 
@@ -179,15 +185,20 @@ export class World {
       const terrainCol = region.terrainColor;
       const grassCol = region.grassColor;
       const rockCol = 0x7a7a7a;
+      const snowCol = 0xf0f4f8;
 
       let base = terrainCol;
-      if (h > 2.5) base = rockCol;
+      if (region.id === 'snow') base = snowCol;
+      else if (h > 2.5) base = rockCol;
       else if (h < -1) base = grassCol;
 
       c.setHex(base);
-      // Height-based tint
-      const tint = Math.min(1, Math.max(0, (h + 2) / 6));
+      // Height-based tint: low=grass, mid=terrain, high=rock/snow
+      const tint = Math.min(1, Math.max(0, (h + 2) / 7));
       c.lerpColors(c, new THREE.Color(grassCol), tint * 0.5);
+      if (region.id === 'snow') {
+        c.lerpColors(c, new THREE.Color(snowCol), Math.min(1, Math.max(0, (h + 1) / 4)));
+      }
 
       colors.push(c.r, c.g, c.b);
     }
@@ -207,9 +218,9 @@ export class World {
     mesh.castShadow = true;
     mesh.userData.decorative = false;
     mesh.userData.lodLevels = [
-      { geometry: geo, visible: true }, // LOD 0: full
-      { geometry: geo, visible: true }, // LOD 1: same (terrain always visible)
-      { geometry: geo, visible: true }  // LOD 2: same
+      { geometry: geo, visible: true },
+      { geometry: geo, visible: true },
+      { geometry: geo, visible: true }
     ];
 
     return mesh;
@@ -376,100 +387,110 @@ export class World {
     const cz = wz + half;
     const count = region.buildingCount;
 
-    // Determine how many buildings in this cell based on region density
-    // City has many, desert has few
     const cellBuildingCount = Math.floor(count * 0.15) + (Math.random() < 0.5 ? 1 : 0);
-    const bMat = new THREE.MeshStandardMaterial({ color: 0xdddde0, roughness: 0.5, metalness: 0.1 });
-    const bMat2 = new THREE.MeshStandardMaterial({ color: 0xbbbfc4, roughness: 0.5, metalness: 0.1 });
-    const winMat = new THREE.MeshStandardMaterial({
-      color: 0x1a2a3a, roughness: 0.1, metalness: 0.2, transparent: true, opacity: 0.8
-    });
-    MAT.applyEnvMap(winMat);
 
     for (let i = 0; i < cellBuildingCount; i++) {
       const x = wx + Math.random() * CELL_SIZE;
       const z = wz + Math.random() * CELL_SIZE;
 
-      // Skip if too close to center of cell (road area) - simple check
+      // Skip if too close to center of cell (road area)
       const dx = x - cx, dz = z - cz;
       if (Math.sqrt(dx * dx + dz * dz) < CELL_SIZE * 0.25) continue;
 
       let h, w, d;
       if (region.id === 'city') {
         h = randomRange(region.buildingHeightMin, region.buildingHeightMax);
-        w = randomRange(8, 18);
-        d = randomRange(8, 18);
+        w = randomRange(8, 22);
+        d = randomRange(8, 22);
       } else if (region.id === 'coast') {
         h = randomRange(region.buildingHeightMin, region.buildingHeightMax);
-        w = randomRange(6, 12);
-        d = randomRange(6, 12);
+        w = randomRange(6, 14);
+        d = randomRange(6, 14);
       } else if (region.id === 'desert') {
+        h = randomRange(region.buildingHeightMin, region.buildingHeightMax);
+        w = randomRange(5, 12);
+        d = randomRange(5, 12);
+      } else if (region.id === 'forest') {
         h = randomRange(region.buildingHeightMin, region.buildingHeightMax);
         w = randomRange(5, 10);
         d = randomRange(5, 10);
-      } else if (region.id === 'forest') {
-        h = randomRange(region.buildingHeightMin, region.buildingHeightMax);
-        w = randomRange(5, 9);
-        d = randomRange(5, 9);
       } else if (region.id === 'mountain') {
         h = randomRange(region.buildingHeightMin, region.buildingHeightMax);
-        w = randomRange(7, 13);
-        d = randomRange(7, 13);
+        w = randomRange(7, 15);
+        d = randomRange(7, 15);
       } else if (region.id === 'snow') {
         h = randomRange(region.buildingHeightMin, region.buildingHeightMax);
-        w = randomRange(6, 12);
-        d = randomRange(6, 12);
+        w = randomRange(6, 14);
+        d = randomRange(6, 14);
       } else {
         h = randomRange(region.buildingHeightMin, region.buildingHeightMax);
-        w = randomRange(10, 20);
-        d = randomRange(10, 20);
+        w = randomRange(10, 24);
+        d = randomRange(10, 24);
       }
 
-      // Snow regions: white buildings
-      let mat = bMat;
-      if (region.id === 'snow') mat = new THREE.MeshStandardMaterial({ color: 0xf0f4f8, roughness: 0.4, metalness: 0.05 });
-      else if (region.id === 'desert') mat = new THREE.MeshStandardMaterial({ color: 0xe6d4a8, roughness: 0.6, metalness: 0.05 });
-      else if (region.id === 'racing') mat = (i % 2 === 0) ? bMat : bMat2;
+      // Region-appropriate wall material
+      let wallMat;
+      if (region.id === 'snow') wallMat = new THREE.MeshStandardMaterial({ color: 0xf0f4f8, roughness: 0.4, metalness: 0.05 });
+      else if (region.id === 'desert') wallMat = new THREE.MeshStandardMaterial({ color: 0xe6d4a8, roughness: 0.6, metalness: 0.05 });
+      else if (region.id === 'city') wallMat = new THREE.MeshStandardMaterial({ color: 0xccd0d6, roughness: 0.55, metalness: 0.1 });
+      else if (region.id === 'coast') wallMat = new THREE.MeshStandardMaterial({ color: 0xd8e0e6, roughness: 0.5, metalness: 0.08 });
+      else if (region.id === 'forest') wallMat = new THREE.MeshStandardMaterial({ color: 0xd4dcd8, roughness: 0.55, metalness: 0.06 });
+      else if (region.id === 'mountain') wallMat = new THREE.MeshStandardMaterial({ color: 0xd0d4d8, roughness: 0.6, metalness: 0.08 });
+      else wallMat = (i % 2 === 0) ? new THREE.MeshStandardMaterial({ color: 0xdddde0, roughness: 0.5, metalness: 0.1 }) : new THREE.MeshStandardMaterial({ color: 0xbbbfc4, roughness: 0.5, metalness: 0.1 });
 
-      const geo = new THREE.BoxGeometry(w, h, d);
-      const m = new THREE.Mesh(geo, mat);
-      m.position.set(x, h / 2, z);
-      m.castShadow = true; m.receiveShadow = true;
-      m.userData.decorative = false;
-      objs.push(m);
+      const winMat = new THREE.MeshStandardMaterial({
+        color: 0x1a2a3a, roughness: 0.1, metalness: 0.2, transparent: true, opacity: 0.85
+      });
+      MAT.applyEnvMap(winMat);
 
-      // Window grid
-      const winCountX = Math.max(2, Math.floor(w / 2.5));
-      const winCountY = Math.max(2, Math.floor(h / 4));
-      const wins = new THREE.InstancedMesh(
-        new THREE.BoxGeometry(0.8, 1.2, 0.06), winMat, winCountX * winCountY
-      );
-      let wi = 0;
-      const gx = w / 2 - 1;
-      const gy = h / 2 - 2;
-      for (let iy = 0; iy < winCountY; iy++) {
-        for (let ix = 0; ix < winCountX; ix++) {
-          const dummy = new THREE.Object3D();
-          dummy.position.set(-gx + ix * (w / (winCountX + 1)), -gy + iy * (h / (winCountY + 1)), d / 2 + 0.04);
-          dummy.updateMatrix();
-          wins.setMatrixAt(wi++, dummy.matrix);
+      const roofMat = new THREE.MeshStandardMaterial({ color: 0x333333, roughness: 0.7, metalness: 0.1 });
+
+      const building = new THREE.Group();
+
+      // Main volume with floor bands
+      const floorCount = Math.max(1, Math.floor(h / 4));
+      const floorHeight = h / floorCount;
+      for (let f = 0; f < floorCount; f++) {
+        const floorGeo = new THREE.BoxGeometry(w, floorHeight * 0.85, d);
+        const floor = new THREE.Mesh(floorGeo, wallMat);
+        floor.position.set(0, f * floorHeight + floorHeight * 0.425, 0);
+        floor.castShadow = true; floor.receiveShadow = true;
+        building.add(floor);
+
+        // Floor band (darker trim between floors)
+        if (f > 0) {
+          const bandGeo = new THREE.BoxGeometry(w * 1.02, floorHeight * 0.12, d * 1.02);
+          const band = new THREE.Mesh(bandGeo, new THREE.MeshStandardMaterial({ color: 0x444444, roughness: 0.6, metalness: 0.2 }));
+          band.position.set(0, f * floorHeight + floorHeight * 0.425, 0);
+          building.add(band);
         }
-      }
-      wins.castShadow = false; wins.receiveShadow = true;
-      wins.userData.decorative = true;
-      m.add(wins);
 
-      // Landmark: taller distinctive building
+        // Windows on all four sides
+        this._addWindowGrid(building, wallMat, winMat, w, d, floorHeight, f, floorCount);
+      }
+
+      // Roof
+      const roofGeo = new THREE.BoxGeometry(w * 1.08, floorHeight * 0.6, d * 1.08);
+      const roof = new THREE.Mesh(roofGeo, roofMat);
+      roof.position.set(0, h, 0);
+      roof.castShadow = true; roof.receiveShadow = true;
+      building.add(roof);
+
+      // Flat roof accent
+      const accentGeo = new THREE.BoxGeometry(w * 1.02, floorHeight * 0.25, d * 1.02);
+      const accent = new THREE.Mesh(accentGeo, new THREE.MeshStandardMaterial({ color: 0x222222, roughness: 0.5, metalness: 0.3 }));
+      accent.position.set(0, h + floorHeight * 0.42, 0);
+      building.add(accent);
+
+      // Landmark features
       if (i === 0 && region.id === 'city') {
-        // Skyscraper landmark - already tall, add spire
         const spire = new THREE.Mesh(
-          new THREE.ConeGeometry(w * 0.3, h * 0.3, 4),
+          new THREE.ConeGeometry(w * 0.25, h * 0.25, 4),
           new THREE.MeshStandardMaterial({ color: 0x444444, metalness: 0.8, roughness: 0.2 })
         );
-        spire.position.set(0, h + h * 0.15, 0);
-        m.add(spire);
+        spire.position.set(0, h + h * 0.12, 0);
+        building.add(spire);
       } else if (i === 0 && region.id === 'coast') {
-        // Lighthouse landmark
         const light = new THREE.Mesh(
           new THREE.CylinderGeometry(1.5, 1.5, h, 12),
           new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.4 })
@@ -480,14 +501,51 @@ export class World {
           new THREE.MeshStandardMaterial({ color: 0xffaa00, emissive: 0xffaa00, emissiveIntensity: 0.8 })
         );
         lantern.position.set(0, h + 1, 0);
-        m.add(light);
-        m.add(lantern);
+        building.add(light);
+        building.add(lantern);
       }
 
-      objs.push(m);
+      building.position.set(x, h / 2, z);
+      building.castShadow = true; building.receiveShadow = true;
+      building.userData.decorative = false;
+      objs.push(building);
     }
 
     return objs;
+  }
+
+  /* Add windows to all four sides of a building floor */
+  _addWindowGrid(building, wallMat, winMat, w, d, floorHeight, floorIdx, floorCount) {
+    const winCountX = Math.max(2, Math.floor(w / 2.5));
+    const winCountY = Math.max(1, Math.floor(d / 2.5));
+    const winGeo = new THREE.BoxGeometry(0.7, 1.0, 0.05);
+
+    const sides = [
+      { axis: 'x', pos: w / 2 + 0.03, rotY: 0 },
+      { axis: 'x', pos: -w / 2 - 0.03, rotY: Math.PI },
+      { axis: 'z', pos: d / 2 + 0.03, rotY: Math.PI / 2 },
+      { axis: 'z', pos: -d / 2 - 0.03, rotY: -Math.PI / 2 },
+    ];
+
+    for (const side of sides) {
+      const wins = new THREE.InstancedMesh(winGeo, winMat, winCountX * winCountY);
+      let wi = 0;
+      for (let iy = 0; iy < winCountY; iy++) {
+        for (let ix = 0; ix < winCountX; ix++) {
+          const dummy = new THREE.Object3D();
+          const fx = side.axis === 'x' ? side.pos : -w / 2 + ix * (w / (winCountX + 1));
+          const fz = side.axis === 'z' ? side.pos : -d / 2 + iy * (d / (winCountY + 1));
+          const fy = floorIdx * floorHeight + floorHeight * 0.42 + iy * (floorHeight * 0.85 / winCountY);
+          dummy.position.set(fx, fy, fz);
+          dummy.rotation.y = side.rotY;
+          dummy.updateMatrix();
+          wins.setMatrixAt(wi++, dummy.matrix);
+        }
+      }
+      wins.castShadow = false; wins.receiveShadow = true;
+      wins.userData.decorative = true;
+      building.add(wins);
+    }
   }
 
   /* ------------------------------------------------------------------ */
