@@ -1,208 +1,324 @@
-import {
-  PlaneGeometry, Mesh, MeshStandardMaterial, InstancedMesh,
-  BoxGeometry, CylinderGeometry, ConeGeometry, CircleGeometry,
-  Group, Vector3, MathUtils, Object3D, BufferGeometry,
-  Float32BufferAttribute, Uint16BufferAttribute, CanvasTexture,
-  Color, FogExp2, HemisphereLight, Sprite, SpriteMaterial
-} from './three/build/three.module.js';
-import { CONFIG } from './config.js';
-import { MAT, applyEnvMap, getEnvMap } from './materials.js';
+/* -------------------------------------------------------------------------- */
+/* World — Region-Aware Streaming Open World                                  */
+/*                                                                             */
+/* Uses StreamingWorld + Regions to load/unload cells around the player.       */
+/* Each cell generates terrain, roads, buildings, vegetation, street furniture */
+/* and traffic appropriate to its region(s).                                   */
+/* -------------------------------------------------------------------------- */
 
-const _v = new Vector3();
-const _q = new Vector3();
+import * as THREE from './three/build/three.module.js';
+import { StreamingWorld, CELL_SIZE } from './streaming.js';
+import {
+  REGIONS, REGION_ORDER, getActiveRegions, getPrimaryRegion,
+  blendTerrainColor, blendFog, regionAt
+} from './regions.js';
+import { MAT } from './materials.js';
+
+const _v = new THREE.Vector3();
+const _q = new THREE.Quaternion();
+
+/* -------------------------------------------------------------------------- */
+/* Cell object factory helpers                                                */
+/* -------------------------------------------------------------------------- */
+
+function decalMaterial(color, roughness, metalness) {
+  return new THREE.MeshStandardMaterial({
+    color, roughness, metalness
+  });
+}
+
+function randomRange(min, max) {
+  return min + Math.random() * (max - min);
+}
+
+function seededRandom(seed) {
+  // Simple deterministic random from a seed
+  let x = Math.sin(seed) * 10000;
+  return x - Math.floor(x);
+}
+
+/* -------------------------------------------------------------------------- */
+/* World class                                                                */
+/* -------------------------------------------------------------------------- */
 
 export class World {
-  constructor(scene) {
+  constructor(scene, weather) {
     this.scene = scene;
-    this.terrain = null;
-    this.roadGroup = new Group();
-    this.envGroup = new Group();
-    this.water = null;
-    this.sky = null;
+    this.weather = weather;
+
+    this.streaming = new StreamingWorld(scene);
+
+    // Environment groups (shared meshes for LOD)
+    this.envGroup = new THREE.Group();
+    this.scene.add(this.envGroup);
+
+    // Traffic
     this.traffic = [];
     this.trafficMeshes = [];
+    this.trafficLights = [];
+
+    // Animation state
     this.time = 0;
-    this.scene.add(this.roadGroup);
-    this.scene.add(this.envGroup);
+    this.windTime = 0;
+
+    // Water
+    this.water = null;
+
+    // Terrain cells (shared geometry for LOD)
+    this.terrainGeo = null;
+    this.terrainMesh = null;
+
+    // Register cell recipes
+    this._registerCellRecipes();
   }
 
   init() {
-    this.createSky();
-    this.createTerrain();
-    this.createRoadNetwork();
-    this.createEnvironment();
-    this.createWater();
-    this.spawnTraffic(24);
+    // Initial streaming update will create cells near origin
+    this.streaming.update(0, 0, { id: 'racing', weight: 1 });
+    this._createWater();
   }
 
-  /* ---------- Sky (gradient + sun) ---------- */
-  createSky() {
-    const size = 512;
-    const cvs = document.createElement('canvas');
-    cvs.width = size; cvs.height = size;
-    const c = cvs.getContext('2d');
-    // gradient: zenith top -> horizon bottom
-    const grad = c.createLinearGradient(0, 0, 0, size);
-    grad.addColorStop(0, '#8bb8d8');
-    grad.addColorStop(0.45, '#bfe3f0');
-    grad.addColorStop(1, '#f5d7a0');
-    c.fillStyle = grad;
-    c.fillRect(0, 0, size, size);
-    // sun
-    c.fillStyle = 'rgba(255,230,160,0.55)';
-    c.beginPath();
-    c.arc(size * 0.72, size * 0.22, 22, 0, Math.PI * 2);
-    c.fill();
-    const tex = new CanvasTexture(cvs);
-    tex.needsUpdate = true;
-    this.scene.background = tex;
-    this.scene.fog = new FogExp2(0x111a22, 0.00035);
+  /* ------------------------------------------------------------------ */
+  /* Cell recipe registration                                           */
+  /* ------------------------------------------------------------------ */
 
-    // sun sprite (billboard)
-    const sunMat = new SpriteMaterial({ color: 0xffee88, transparent: true, opacity: 0.9 });
-    const sun = new Sprite(sunMat);
-    sun.position.set(200, 300, 100);
-    sun.scale.set(90, 90, 1);
-    this.sky = sun;
-    this.envGroup.add(sun);
-  }
+  _registerCellRecipes() {
+    const cxStep = 1; // each cell is CELL_SIZE wide
 
-  updateSky(timeOfDay, night) {
-    // move sun
-    const angle = timeOfDay * Math.PI * 2;
-    const sx = Math.sin(angle) * 400;
-    const sy = Math.cos(angle) * 400;
-    if (this.sky) {
-      this.sky.position.set(sx, sy, 150);
-      this.sky.material.opacity = night ? 0.05 : 0.9;
-      this.sky.material.color.setHex(night ? 0x4488ff : 0xffee88);
+    for (let cx = -6; cx <= 6; cx++) {
+      for (let cz = -6; cz <= 6; cz++) {
+        this.streaming.registerRecipe(cx, cz, (scene, wx, wz, regionData) => {
+          return this._buildCell(scene, wx, wz, regionData);
+        });
+      }
     }
-    // update fog color
-    const fogCol = night ? 0x050710 : 0x111a22;
-    this.scene.fog.color.setHex(fogCol);
   }
 
-  /* ---------- Terrain (higher-res fractal) ---------- */
-  createTerrain() {
-    const size = CONFIG.worldSize;
-    const res = 128;
-    const geo = new PlaneGeometry(size, size, res, res);
+  /* ------------------------------------------------------------------ */
+  /* Cell builder                                                       */
+  /* ------------------------------------------------------------------ */
+
+  _buildCell(scene, wx, wz, regionData) {
+    const objects = [];
+    const regionId = regionData ? regionData.id : 'racing';
+
+    const region = REGIONS[regionId];
+    if (!region) return objects;
+
+    const half = CELL_SIZE / 2;
+    const cx = wx + half;
+    const cz = wz + half;
+
+    // --- Terrain patch for this cell ---
+    const terrainPatch = this._buildTerrainPatch(wx, wz, region);
+    if (terrainPatch) { scene.add(terrainPatch); objects.push(terrainPatch); }
+
+    // --- Roads ---
+    const roads = this._buildCellRoads(wx, wz, region);
+    for (const r of roads) { scene.add(r); objects.push(r); }
+
+    // --- Buildings / Landmarks ---
+    const buildings = this._buildCellBuildings(wx, wz, region);
+    for (const b of buildings) { scene.add(b); objects.push(b); }
+
+    // --- Vegetation ---
+    const veg = this._buildCellVegetation(wx, wz, region);
+    for (const v of veg) { scene.add(v); objects.push(v); }
+
+    // --- Rocks ---
+    const rocks = this._buildCellRocks(wx, wz, region);
+    for (const r of rocks) { scene.add(r); objects.push(r); }
+
+    // --- Street furniture ---
+    const furniture = this._buildCellStreetFurniture(wx, wz, region);
+    for (const f of furniture) { scene.add(f); objects.push(f); }
+
+    return objects;
+  }
+
+  /* ------------------------------------------------------------------ */
+  /* Terrain patch (per cell)                                           */
+  /* ------------------------------------------------------------------ */
+
+  _buildTerrainPatch(wx, wz, region) {
+    const res = 24; // resolution per cell patch
+    const size = CELL_SIZE;
+    const geo = new THREE.PlaneGeometry(size, size, res, res);
     geo.rotateX(-Math.PI / 2);
+    geo.translate(wx, 0, wz);
+
     const pos = geo.attributes.position;
-    const v = new Vector3();
     const colors = [];
-    const color = new Color();
+    const c = new THREE.Color();
+    const v = new THREE.Vector3();
+
+    const cx = wx + size / 2;
+    const cz = wz + size / 2;
+
     for (let i = 0; i < pos.count; i++) {
       v.fromBufferAttribute(pos, i);
       const x = v.x, z = v.z;
-      // fractal noise: layered sines
+
+      // Blend region height
       let h = 0;
-      h += Math.sin(x * 0.0025) * Math.cos(z * 0.0025) * 5;
-      h += Math.sin(x * 0.007 + z * 0.005) * 3;
-      h += Math.sin(x * 0.019) * 1.8;
-      h += Math.sin(z * 0.011 + x * 0.006) * 1.2;
-      const dist = Math.sqrt(x * x + z * z) / size;
-      h *= (1 - dist * 0.5);
+      h += Math.sin(x * 0.002 + z * 0.0015) * 5 * region.heightScale;
+      h += Math.sin(x * 0.007 + z * 0.005) * 2.5 * region.heightScale;
+      h += Math.sin(x * 0.019) * 1.5 * region.heightScale;
+      h += Math.sin(z * 0.011 + x * 0.006) * 1.0 * region.heightScale;
+
+      // Distance from region center affects height
+      const regionCenter = region.center;
+      const d = Math.sqrt((x - regionCenter.x) ** 2 + (z - regionCenter.z) ** 2) / region.radius;
+      h *= Math.max(0, 1 - d * 0.5);
+
+      // City: flatten near roads (simplified: just lower amplitude)
       v.y = h;
       pos.setXYZ(i, v.x, v.y, v.z);
 
-      // vertex color by height -> grass/rock/sand
-      if (h > 2.5) color.setHex(0x7a7a7a); // rock
-      else if (h < -1.5) color.setHex(0xd4c58a); // sand
-      else color.setHex(0x3b6e3b); // grass
-      colors.push(color.r, color.g, color.b);
-    }
-    geo.computeVertexNormals();
-    geo.setAttribute('color', new Float32BufferAttribute(colors, 3));
+      // Vertex color by region + height
+      const terrainCol = region.terrainColor;
+      const grassCol = region.grassColor;
+      const rockCol = 0x7a7a7a;
 
-    const mat = new MeshStandardMaterial({
+      let base = terrainCol;
+      if (h > 2.5) base = rockCol;
+      else if (h < -1) base = grassCol;
+
+      c.setHex(base);
+      // Height-based tint
+      const tint = Math.min(1, Math.max(0, (h + 2) / 6));
+      c.lerpColors(c, new THREE.Color(grassCol), tint * 0.5);
+
+      colors.push(c.r, c.g, c.b);
+    }
+
+    geo.computeVertexNormals();
+    geo.setAttribute('color', new THREE.Float32BufferAttribute(colors, 3));
+
+    const mat = new THREE.MeshStandardMaterial({
       vertexColors: true,
       roughness: 0.9,
       metalness: 0.05
     });
-    applyEnvMap(mat);
-    this.terrain = new Mesh(geo, mat);
-    this.terrain.receiveShadow = true;
-    this.terrain.castShadow = true;
-    this.scene.add(this.terrain);
+    MAT.applyEnvMap(mat);
 
-    // sand / rock patches
-    this.addPatch(0, 0, 300, 0xd4c58a);
-    this.addPatch(-600, 800, 400, 0x7a7a7a);
-    this.addPatch(900, -700, 350, 0xd4c58a);
-  }
-
-  addPatch(x, z, radius, colorHex) {
-    const geo = new CircleGeometry(radius, 40);
-    geo.rotateX(-Math.PI / 2);
-    const mat = new MeshStandardMaterial({ color: colorHex, roughness: 0.9, metalness: 0 });
-    const m = new Mesh(geo, mat);
-    m.position.set(x, 0.06, z);
-    m.receiveShadow = true;
-    this.scene.add(m);
-  }
-
-  getHeight(x, z) {
-    return 0;
-  }
-
-  /* ---------- Roads (textured, markings, curbs) ---------- */
-  createRoadNetwork() {
-    const roadMat = MAT.asphalt();
-    const curbMat = new MeshStandardMaterial({ color: 0xef5350, roughness: 0.6, metalness: 0.1 });
-    const lineMat = new MeshStandardMaterial({ color: 0xffffff, roughness: 0.25, metalness: 0.3 });
-    const sidewalkMat = MAT.concrete();
-
-    const half = 1400;
-    const main = [
-      { x: -half, z: -half }, { x: half, z: -half },
-      { x: half, z: half }, { x: -half, z: half }
+    const mesh = new THREE.Mesh(geo, mat);
+    mesh.receiveShadow = true;
+    mesh.castShadow = true;
+    mesh.userData.decorative = false;
+    mesh.userData.lodLevels = [
+      { geometry: geo, visible: true }, // LOD 0: full
+      { geometry: geo, visible: true }, // LOD 1: same (terrain always visible)
+      { geometry: geo, visible: true }  // LOD 2: same
     ];
-    const geo = this.makeRibbon(main, 26, 0.06);
-    const road = new Mesh(geo, roadMat);
-    road.receiveShadow = true;
-    this.roadGroup.add(road);
 
-    // Curbs along edges
-    this.addCurb(main, 26, 0.12, curbMat);
-
-    // Center dashed line
-    for (let i = -1300; i < 1300; i += 56) {
-      const lg = new BoxGeometry(0.7, 0.08, 28);
-      const lm = new Mesh(lg, lineMat);
-      lm.position.set(0, 0.085, i);
-      lm.receiveShadow = true;
-      this.roadGroup.add(lm);
-    }
-
-    // Sidewalks
-    const swGeo = this.makeRibbon(main, 32, 0.04);
-    const sw = new Mesh(swGeo, sidewalkMat);
-    sw.receiveShadow = true;
-    this.roadGroup.add(sw);
+    return mesh;
   }
 
-  addCurb(pts, width, height, mat) {
-    for (let i = 0; i < pts.length; i++) {
-      const p = pts[i];
-      const next = pts[(i + 1) % pts.length];
-      const dx = next.x - p.x, dz = next.z - p.z;
-      const len = Math.sqrt(dx * dx + dz * dz) || 1;
-      const nx = -dz / len, nz = dx / len;
-      // outer edge
-      const ox = p.x + nx * width * 0.5;
-      const oz = p.z + nz * width * 0.5;
-      const geo = new BoxGeometry(len, height, 0.6);
-      const m = new Mesh(geo, mat);
-      m.position.set(ox, height / 2, oz);
-      // align to segment direction
-      m.rotation.y = Math.atan2(dx, dz);
-      m.receiveShadow = true;
-      this.roadGroup.add(m);
+  /* ------------------------------------------------------------------ */
+  /* Roads (varied per region)                                          */
+  /* ------------------------------------------------------------------ */
+
+  _buildCellRoads(wx, wz, region) {
+    const objs = [];
+    const half = CELL_SIZE / 2;
+    const cx = wx + half;
+    const cz = wz + half;
+    const regionCenter = region.center;
+    const d = Math.sqrt((cx - regionCenter.x) ** 2 + (cz - regionCenter.z) ** 2);
+
+    // Only add roads if this cell is within the region's influence
+    if (d > region.radius * 1.3) return objs;
+
+    const roadMat = MAT.asphalt();
+    const lineMat = new THREE.MeshStandardMaterial({
+      color: region.roadMarking === 'none' ? 0x2a2a2f : 0xffffff,
+      roughness: 0.25,
+      metalness: 0.3
+    });
+    const curbMat = new THREE.MeshStandardMaterial({
+      color: region.id === 'racing' ? 0xef5350 : 0x777777,
+      roughness: 0.6,
+      metalness: 0.1
+    });
+
+    // Main highway ribbon through cell (curved based on region)
+    // Use a few control points to make roads curve between regions
+    const points = this._roadPointsForCell(cx, cz, region);
+    if (points.length >= 2) {
+      const ribbon = this._makeRibbon(points, region.roadWidth, 0.06);
+      const road = new THREE.Mesh(ribbon, roadMat);
+      road.receiveShadow = true;
+      road.userData.decorative = false;
+      objs.push(road);
+
+      // Center line
+      if (region.roadMarking !== 'none') {
+        for (let i = 0; i < points.length - 1; i++) {
+          const p0 = points[i], p1 = points[i + 1];
+          const mx = (p0.x + p1.x) / 2;
+          const mz = (p0.z + p1.z) / 2;
+          const segLen = Math.sqrt((p1.x - p0.x) ** 2 + (p1.z - p0.z) ** 2);
+          const lg = new THREE.BoxGeometry(0.7, 0.08, Math.min(28, segLen));
+          const lm = new THREE.Mesh(lg, lineMat);
+          lm.position.set(mx, 0.085, mz);
+          lm.rotation.y = Math.atan2(p1.x - p0.x, p1.z - p0.z);
+          lm.receiveShadow = true;
+          lm.userData.decorative = false;
+          objs.push(lm);
+        }
+      }
+
+      // Curbs
+      this._addCurbRibbon(points, region.roadWidth, curbMat, objs);
+
+      // Sidewalks
+      const swRibbon = this._makeRibbon(points, region.roadWidth + 6, 0.04);
+      const swMat = MAT.concrete();
+      const sw = new THREE.Mesh(swRibbon, swMat);
+      sw.receiveShadow = true;
+      sw.userData.decorative = false;
+      objs.push(sw);
     }
+
+    return objs;
   }
 
-  makeRibbon(pts, width, yOffset = 0.06) {
+  _roadPointsForCell(cx, cz, region) {
+    // Generate 2-4 points forming a road segment through this cell
+    // Curve direction depends on region center (roads flow around regions)
+    const half = CELL_SIZE / 2;
+    const points = [];
+
+    // Determine a general direction tangent to region center
+    const dx = cx - region.center.x;
+    const dz = cz - region.center.z;
+    const dist = Math.sqrt(dx * dx + dz * dz) || 1;
+    const nx = -dz / dist;
+    const nz = dx / dist;
+
+    // Entry and exit points of cell
+    const p0 = { x: cx - half * 0.9, z: cz - half * 0.9 };
+    const p1 = { x: cx + half * 0.9, z: cz + half * 0.9 };
+
+    // Add curve offset perpendicular to direction
+    const curve = Math.sin(cx * 0.003 + cz * 0.003) * 40 * region.heightScale;
+    p0.x += nx * curve * 0.5;
+    p0.z += nz * curve * 0.5;
+    p1.x -= nx * curve * 0.5;
+    p1.z -= nz * curve * 0.5;
+
+    points.push(p0);
+    points.push(p1);
+
+    // Add a middle control point for smooth curves
+    const pm = { x: (p0.x + p1.x) / 2 + nx * curve, z: (p0.z + p1.z) / 2 + nz * curve };
+    points.splice(1, 0, pm);
+
+    return points;
+  }
+
+  _makeRibbon(pts, width, yOffset) {
     const shape = [];
     for (let i = 0; i < pts.length; i++) {
       const p = pts[i];
@@ -221,216 +337,463 @@ export class World {
     for (let i = 0; i < shape.length - 2; i++) {
       indices.push(i, i + 1, i + 2);
     }
-    const geo = new BufferGeometry();
-    geo.setAttribute('position', new Float32BufferAttribute(positions, 3));
-    geo.setIndex(new Uint16BufferAttribute(indices, 1));
+    const geo = new THREE.BufferGeometry();
+    geo.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
+    geo.setIndex(new THREE.Uint16BufferAttribute(indices, 1));
     geo.computeVertexNormals();
     return geo;
   }
 
-  /* ---------- Environment (buildings, trees, clutter) ---------- */
-  createEnvironment() {
-    const bMat = new MeshStandardMaterial({ color: 0xdcdde0, roughness: 0.5, metalness: 0.1 });
-    const bMat2 = new MeshStandardMaterial({ color: 0xbbbfc4, roughness: 0.5, metalness: 0.1 });
-    const winMat = new MeshStandardMaterial({ color: 0x1a2a3a, roughness: 0.1, metalness: 0.2 });
-    applyEnvMap(winMat);
+  _addCurbRibbon(pts, width, mat, objs) {
+    for (let i = 0; i < pts.length - 1; i++) {
+      const p0 = pts[i], p1 = pts[i + 1];
+      const dx = p1.x - p0.x, dz = p1.z - p0.z;
+      const len = Math.sqrt(dx * dx + dz * dz) || 1;
+      const nx = -dz / len, nz = dx / len;
+      // Outer curbs on both sides
+      for (let side = -1; side <= 1; side += 2) {
+        const ox = p0.x + nx * width * 0.5 * side;
+        const oz = p0.z + nz * width * 0.5 * side;
+        const geo = new THREE.BoxGeometry(len, 0.1, 0.5);
+        const m = new THREE.Mesh(geo, mat);
+        m.position.set(ox, 0.06, oz);
+        m.rotation.y = Math.atan2(dx, dz);
+        m.receiveShadow = true;
+        m.userData.decorative = true;
+        objs.push(m);
+      }
+    }
+  }
 
-    // Buildings: denser downtown cluster + scattered
-    const buildingCount = 52;
-    for (let i = 0; i < buildingCount; i++) {
-      const isDowntown = i < 20;
-      const x = isDowntown ? (Math.random() - 0.5) * 900 : (Math.random() - 0.5) * CONFIG.worldSize * 0.85;
-      const z = isDowntown ? (Math.random() - 0.5) * 900 : (Math.random() - 0.5) * CONFIG.worldSize * 0.85;
-      const w = isDowntown ? 10 + Math.random() * 22 : 6 + Math.random() * 14;
-      const h = isDowntown ? 25 + Math.random() * 70 : 8 + Math.random() * 40;
-      const d = isDowntown ? 10 + Math.random() * 22 : 6 + Math.random() * 14;
-      const geo = new BoxGeometry(w, h, d);
-      const m = new Mesh(geo, i % 3 === 0 ? bMat : bMat2);
+  /* ------------------------------------------------------------------ */
+  /* Buildings (landmarks per region)                                   */
+  /* ------------------------------------------------------------------ */
+
+  _buildCellBuildings(wx, wz, region) {
+    const objs = [];
+    const half = CELL_SIZE / 2;
+    const cx = wx + half;
+    const cz = wz + half;
+    const count = region.buildingCount;
+
+    // Determine how many buildings in this cell based on region density
+    // City has many, desert has few
+    const cellBuildingCount = Math.floor(count * 0.15) + (Math.random() < 0.5 ? 1 : 0);
+    const bMat = new THREE.MeshStandardMaterial({ color: 0xdddde0, roughness: 0.5, metalness: 0.1 });
+    const bMat2 = new THREE.MeshStandardMaterial({ color: 0xbbbfc4, roughness: 0.5, metalness: 0.1 });
+    const winMat = new THREE.MeshStandardMaterial({
+      color: 0x1a2a3a, roughness: 0.1, metalness: 0.2, transparent: true, opacity: 0.8
+    });
+    MAT.applyEnvMap(winMat);
+
+    for (let i = 0; i < cellBuildingCount; i++) {
+      const x = wx + Math.random() * CELL_SIZE;
+      const z = wz + Math.random() * CELL_SIZE;
+
+      // Skip if too close to center of cell (road area) - simple check
+      const dx = x - cx, dz = z - cz;
+      if (Math.sqrt(dx * dx + dz * dz) < CELL_SIZE * 0.25) continue;
+
+      let h, w, d;
+      if (region.id === 'city') {
+        h = randomRange(region.buildingHeightMin, region.buildingHeightMax);
+        w = randomRange(8, 18);
+        d = randomRange(8, 18);
+      } else if (region.id === 'coast') {
+        h = randomRange(region.buildingHeightMin, region.buildingHeightMax);
+        w = randomRange(6, 12);
+        d = randomRange(6, 12);
+      } else if (region.id === 'desert') {
+        h = randomRange(region.buildingHeightMin, region.buildingHeightMax);
+        w = randomRange(5, 10);
+        d = randomRange(5, 10);
+      } else if (region.id === 'forest') {
+        h = randomRange(region.buildingHeightMin, region.buildingHeightMax);
+        w = randomRange(5, 9);
+        d = randomRange(5, 9);
+      } else if (region.id === 'mountain') {
+        h = randomRange(region.buildingHeightMin, region.buildingHeightMax);
+        w = randomRange(7, 13);
+        d = randomRange(7, 13);
+      } else if (region.id === 'snow') {
+        h = randomRange(region.buildingHeightMin, region.buildingHeightMax);
+        w = randomRange(6, 12);
+        d = randomRange(6, 12);
+      } else {
+        h = randomRange(region.buildingHeightMin, region.buildingHeightMax);
+        w = randomRange(10, 20);
+        d = randomRange(10, 20);
+      }
+
+      // Snow regions: white buildings
+      let mat = bMat;
+      if (region.id === 'snow') mat = new THREE.MeshStandardMaterial({ color: 0xf0f4f8, roughness: 0.4, metalness: 0.05 });
+      else if (region.id === 'desert') mat = new THREE.MeshStandardMaterial({ color: 0xe6d4a8, roughness: 0.6, metalness: 0.05 });
+      else if (region.id === 'racing') mat = (i % 2 === 0) ? bMat : bMat2;
+
+      const geo = new THREE.BoxGeometry(w, h, d);
+      const m = new THREE.Mesh(geo, mat);
       m.position.set(x, h / 2, z);
       m.castShadow = true; m.receiveShadow = true;
+      m.userData.decorative = false;
+      objs.push(m);
 
-      // window grid on front face
+      // Window grid
       const winCountX = Math.max(2, Math.floor(w / 2.5));
       const winCountY = Math.max(2, Math.floor(h / 4));
-      const wins = new InstancedMesh(new BoxGeometry(0.9, 1.4, 0.06), winMat, winCountX * winCountY);
+      const wins = new THREE.InstancedMesh(
+        new THREE.BoxGeometry(0.8, 1.2, 0.06), winMat, winCountX * winCountY
+      );
       let wi = 0;
-      const gx = w / 2 - 1.25;
+      const gx = w / 2 - 1;
       const gy = h / 2 - 2;
       for (let iy = 0; iy < winCountY; iy++) {
         for (let ix = 0; ix < winCountX; ix++) {
-          const dummy = new Object3D();
+          const dummy = new THREE.Object3D();
           dummy.position.set(-gx + ix * (w / (winCountX + 1)), -gy + iy * (h / (winCountY + 1)), d / 2 + 0.04);
           dummy.updateMatrix();
           wins.setMatrixAt(wi++, dummy.matrix);
         }
       }
       wins.castShadow = false; wins.receiveShadow = true;
+      wins.userData.decorative = true;
       m.add(wins);
 
-      this.envGroup.add(m);
+      // Landmark: taller distinctive building
+      if (i === 0 && region.id === 'city') {
+        // Skyscraper landmark - already tall, add spire
+        const spire = new THREE.Mesh(
+          new THREE.ConeGeometry(w * 0.3, h * 0.3, 4),
+          new THREE.MeshStandardMaterial({ color: 0x444444, metalness: 0.8, roughness: 0.2 })
+        );
+        spire.position.set(0, h + h * 0.15, 0);
+        m.add(spire);
+      } else if (i === 0 && region.id === 'coast') {
+        // Lighthouse landmark
+        const light = new THREE.Mesh(
+          new THREE.CylinderGeometry(1.5, 1.5, h, 12),
+          new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.4 })
+        );
+        light.position.set(0, h / 2, 0);
+        const lantern = new THREE.Mesh(
+          new THREE.CylinderGeometry(1.8, 1.8, 2, 12),
+          new THREE.MeshStandardMaterial({ color: 0xffaa00, emissive: 0xffaa00, emissiveIntensity: 0.8 })
+        );
+        lantern.position.set(0, h + 1, 0);
+        m.add(light);
+        m.add(lantern);
+      }
+
+      objs.push(m);
     }
 
-    // Street furniture: barriers, lampposts, signs
-    for (let i = 0; i < 40; i++) {
-      const x = (Math.random() - 0.5) * CONFIG.worldSize * 0.85;
-      const z = (Math.random() - 0.5) * CONFIG.worldSize * 0.85;
-      const post = new Mesh(new CylinderGeometry(0.12, 0.12, 5, 8), new MeshStandardMaterial({ color: 0x444444 }));
-      post.position.set(x, 2.5, z);
-      post.castShadow = true; post.receiveShadow = true;
-      const lamp = new Mesh(new CylinderGeometry(0.35, 0.35, 0.4, 8), new MeshStandardMaterial({ color: 0xffdd44, emissive: 0xffdd44, emissiveIntensity: 0.5 }));
-      lamp.position.set(x, 5.1, z);
-      this.envGroup.add(post);
-      this.envGroup.add(lamp);
-    }
-
-    // Trees: better trunks + leafy crowns
-    this.addTrees(150, 0.7, 1.0);
-
-    // Rock outcrops
-    for (let i = 0; i < 25; i++) {
-      const x = (Math.random() - 0.5) * CONFIG.worldSize * 0.9;
-      const z = (Math.random() - 0.5) * CONFIG.worldSize * 0.9;
-      const s = 2 + Math.random() * 4;
-      const rock = new Mesh(new BoxGeometry(s, s * 0.6, s), MAT.rock());
-      rock.position.set(x, s * 0.3, z);
-      rock.rotation.y = Math.random() * Math.PI;
-      rock.castShadow = true; rock.receiveShadow = true;
-      this.envGroup.add(rock);
-    }
+    return objs;
   }
 
-  addTrees(count, trunkRadMult, leafMult) {
-    const trunkGeo = new CylinderGeometry(0.45 * trunkRadMult, 0.65 * trunkRadMult, 4.2, 10);
-    const trunkMat = new MeshStandardMaterial({ color: 0x3e2723, roughness: 0.8, metalness: 0.05 });
+  /* ------------------------------------------------------------------ */
+  /* Vegetation (region-specific trees)                                 */
+ /* ------------------------------------------------------------------ */
 
-    // Crown: several leaf spheres at different heights
+  _buildCellVegetation(wx, wz, region) {
+    const objs = [];
+    const half = CELL_SIZE / 2;
+    const count = Math.floor(region.treeDensity * 40) + (Math.random() < region.treeDensity * 0.5 ? 1 : 0);
+    if (count === 0) return objs;
+
+    // Use InstancedMesh for performance
+    const trunkGeo = new THREE.CylinderGeometry(0.45, 0.65, 4.2, 10);
+    const trunkMat = new THREE.MeshStandardMaterial({ color: 0x3e2723, roughness: 0.8, metalness: 0.05 });
     const leafMats = [
-      new MeshStandardMaterial({ color: 0x1b5e20, roughness: 0.9, metalness: 0 }),
-      new MeshStandardMaterial({ color: 0x2e7d32, roughness: 0.9, metalness: 0 }),
-      new MeshStandardMaterial({ color: 0x388e3c, roughness: 0.9, metalness: 0 }),
+      new THREE.MeshStandardMaterial({ color: 0x1b5e20, roughness: 0.9, metalness: 0 }),
+      new THREE.MeshStandardMaterial({ color: 0x2e7d32, roughness: 0.9, metalness: 0 }),
+      new THREE.MeshStandardMaterial({ color: 0x388e3c, roughness: 0.9, metalness: 0 })
     ];
 
-    const treeCount = count;
-    const trunks = new InstancedMesh(trunkGeo, trunkMat, treeCount);
-    const crowns = [];
-    for (let lm of leafMats) {
-      const geo = new SphereGeometry(2.4 * leafMult, 10, 10);
-      crowns.push(new InstancedMesh(geo, lm, treeCount));
+    // Snow: white pines
+    if (region.id === 'snow') {
+      leafMats[0] = new THREE.MeshStandardMaterial({ color: 0xeef2f5, roughness: 0.9, metalness: 0 });
+      leafMats[1] = new THREE.MeshStandardMaterial({ color: 0xdde5ea, roughness: 0.9, metalness: 0 });
+      leafMats[2] = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.9, metalness: 0 });
     }
-    const dummy = new Object3D();
-    for (let i = 0; i < treeCount; i++) {
-      const x = (Math.random() - 0.5) * CONFIG.worldSize * 0.9;
-      const z = (Math.random() - 0.5) * CONFIG.worldSize * 0.9;
+    // Desert: sparse scrub
+    if (region.id === 'desert') {
+      leafMats[0] = new THREE.MeshStandardMaterial({ color: 0x8a7a5a, roughness: 0.9, metalness: 0 });
+      leafMats[1] = new THREE.MeshStandardMaterial({ color: 0x7a6a4a, roughness: 0.9, metalness: 0 });
+      leafMats[2] = new THREE.MeshStandardMaterial({ color: 0x6a5a3a, roughness: 0.9, metalness: 0 });
+    }
+
+    const trunks = new THREE.InstancedMesh(trunkGeo, trunkMat, count);
+    const crowns = leafMats.map(lm => {
+      const geo = new THREE.SphereGeometry(2.4, 10, 10);
+      return new THREE.InstancedMesh(geo, lm, count);
+    });
+
+    const dummy = new THREE.Object3D();
+    const matrices = [];
+    for (let i = 0; i < count; i++) {
+      const x = wx + Math.random() * CELL_SIZE;
+      const z = wz + Math.random() * CELL_SIZE;
+      // Avoid road center
+      const dx = x - (wx + half), dz = z - (wz + half);
+      if (Math.sqrt(dx * dx + dz * dz) < CELL_SIZE * 0.2) continue;
+
       dummy.position.set(x, 2.1, z);
       dummy.updateMatrix();
       trunks.setMatrixAt(i, dummy.matrix);
-      // crowns above trunk with slight offset
-      const cx = x + (Math.random() - 0.5) * 1.5;
-      const cz = z + (Math.random() - 0.5) * 1.5;
-      for (let c = 0; c < crowns.length; c++) {
-        const cy = 6.2 + c * 1.4 + Math.random() * 0.8;
-        dummy.position.set(cx, cy, cz);
-        dummy.scale.setScalar(0.85 + Math.random() * 0.3);
-        dummy.updateMatrix();
-        crowns[c].setMatrixAt(i, dummy.matrix);
-      }
+
+      const cy = 6.2 + Math.random() * 1.4;
+      dummy.position.set(x, cy, z);
+      dummy.scale.setScalar(0.85 + Math.random() * 0.3);
+      dummy.updateMatrix();
+      for (const cr of crowns) cr.setMatrixAt(i, dummy.matrix);
     }
+
     trunks.castShadow = true; trunks.receiveShadow = true;
-    this.envGroup.add(trunks);
+    trunks.userData.decorative = true;
+    objs.push(trunks);
     for (const cr of crowns) {
       cr.castShadow = true; cr.receiveShadow = true;
-      this.envGroup.add(cr);
+      cr.userData.decorative = true;
+      objs.push(cr);
     }
+
+    return objs;
   }
 
-  /* ---------- Water (animated waves) ---------- */
-  createWater() {
+  /* ------------------------------------------------------------------ */
+  /* Rocks                                                              */
+  /* ------------------------------------------------------------------ */
+
+  _buildCellRocks(wx, wz, region) {
+    const objs = [];
+    const count = Math.floor(region.rockDensity * 15);
+    if (count === 0) return objs;
+    const half = CELL_SIZE / 2;
+
+    const rockGeo = new THREE.BoxGeometry(1, 1, 1);
+    const rockMat = MAT.rock();
+
+    for (let i = 0; i < count; i++) {
+      const x = wx + Math.random() * CELL_SIZE;
+      const z = wz + Math.random() * CELL_SIZE;
+      const dx = x - (wx + half), dz = z - (wz + half);
+      if (Math.sqrt(dx * dx + dz * dz) < CELL_SIZE * 0.15) continue;
+
+      const s = randomRange(1, 4);
+      const rock = new THREE.Mesh(
+        new THREE.BoxGeometry(s, s * randomRange(0.4, 0.8), s),
+        rockMat
+      );
+      rock.position.set(x, s * 0.3, z);
+      rock.rotation.y = Math.random() * Math.PI;
+      rock.castShadow = true; rock.receiveShadow = true;
+      rock.userData.decorative = true;
+      objs.push(rock);
+    }
+    return objs;
+  }
+
+  /* ------------------------------------------------------------------ */
+  /* Street furniture (traffic lights, signs, barriers, lampposts)      */
+  /* ------------------------------------------------------------------ */
+
+  _buildCellStreetFurniture(wx, wz, region) {
+    const objs = [];
+    const half = CELL_SIZE / 2;
+
+    // Lampposts along roads
+    for (let i = 0; i < 4; i++) {
+      const x = wx + Math.random() * CELL_SIZE;
+      const z = wz + Math.random() * CELL_SIZE;
+      const dx = x - (wx + half), dz = z - (wz + half);
+      if (Math.sqrt(dx * dx + dz * dz) < CELL_SIZE * 0.25) continue;
+
+      const post = new THREE.Mesh(
+        new THREE.CylinderGeometry(0.12, 0.12, 5, 8),
+        new THREE.MeshStandardMaterial({ color: 0x444444 })
+      );
+      post.position.set(x, 2.5, z);
+      post.castShadow = true; post.receiveShadow = true;
+      post.userData.decorative = true;
+      objs.push(post);
+
+      const lamp = new THREE.Mesh(
+        new THREE.CylinderGeometry(0.35, 0.35, 0.4, 8),
+        new THREE.MeshStandardMaterial({ color: 0xffdd44, emissive: 0xffdd44, emissiveIntensity: 0.5 })
+      );
+      lamp.position.set(x, 5.1, z);
+      objs.push(lamp);
+    }
+
+    // Traffic lights at intersections (city/racing)
+    if (region.id === 'city' || region.id === 'racing') {
+      for (let i = 0; i < 2; i++) {
+        const x = wx + Math.random() * CELL_SIZE;
+        const z = wz + Math.random() * CELL_SIZE;
+        const pole = new THREE.Mesh(
+          new THREE.CylinderGeometry(0.1, 0.1, 3.5, 8),
+          new THREE.MeshStandardMaterial({ color: 0x222222 })
+        );
+        pole.position.set(x, 1.75, z);
+        pole.castShadow = true;
+        pole.userData.decorative = true;
+        objs.push(pole);
+
+        const light = new THREE.Mesh(
+          new THREE.BoxGeometry(0.4, 0.8, 0.2),
+          new THREE.MeshStandardMaterial({ color: 0x222222, emissive: 0xff0000, emissiveIntensity: 0.5 })
+        );
+        light.position.set(x + 0.25, 3.2, z);
+        light.userData.trafficLight = true;
+        light.userData.lightIndex = i;
+        this.trafficLights.push(light);
+        objs.push(light);
+      }
+    }
+
+    // Barriers (racing / mountain)
+    if (region.id === 'racing' || region.id === 'mountain') {
+      for (let i = 0; i < 3; i++) {
+        const x = wx + Math.random() * CELL_SIZE;
+        const z = wz + Math.random() * CELL_SIZE;
+        const bar = new THREE.Mesh(
+          new THREE.BoxGeometry(0.1, 0.6, 3),
+          new THREE.MeshStandardMaterial({ color: 0xef5350, roughness: 0.5 })
+        );
+        bar.position.set(x, 0.3, z);
+        bar.rotation.y = Math.random() * Math.PI;
+        bar.castShadow = true; bar.receiveShadow = true;
+        bar.userData.decorative = true;
+        objs.push(bar);
+      }
+    }
+
+    return objs;
+  }
+
+  /* ------------------------------------------------------------------ */
+  /* Water                                                              */
+  /* ------------------------------------------------------------------ */
+
+  _createWater() {
     const size = 900;
     const res = 64;
-    const geo = new PlaneGeometry(size, size, res, res);
+    const geo = new THREE.PlaneGeometry(size, size, res, res);
     geo.rotateX(-Math.PI / 2);
-    geo.position.set(400, 0.05, 300); // coastal area
-    const pos = geo.attributes.position;
-    const colors = [];
-    const c = new Color(0x1a4a6a);
-    for (let i = 0; i < pos.count; i++) colors.push(c.r, c.g, c.b);
-    geo.setAttribute('color', new Float32BufferAttribute(colors, 3));
+    // Place water in coast region area
+    geo.position.set(900, 0.02, -300);
 
-    const mat = new MeshStandardMaterial({
-      color: 0x1a4a6a,
-      roughness: 0.15,
-      metalness: 0.4,
-      transparent: true,
-      opacity: 0.85,
-      envMapIntensity: 0.8
+    const colors = [];
+    const c = new THREE.Color(0x1a4a6a);
+    for (let i = 0; i < geo.attributes.position.count; i++) colors.push(c.r, c.g, c.b);
+    geo.setAttribute('color', new THREE.Float32BufferAttribute(colors, 3));
+
+    const mat = new THREE.MeshStandardMaterial({
+      color: 0x1a4a6a, roughness: 0.15, metalness: 0.4,
+      transparent: true, opacity: 0.85, vertexColors: true, envMapIntensity: 0.8
     });
-    applyEnvMap(mat);
-    this.water = new Mesh(geo, mat);
+    MAT.applyEnvMap(mat);
+
+    this.water = new THREE.Mesh(geo, mat);
     this.water.receiveShadow = true;
     this.scene.add(this.water);
     this._waterPos = geo.attributes.position;
-    this._waterCount = pos.count;
+    this._waterCount = geo.attributes.position.count;
   }
 
-  updateWater(dt) {
-    if (!this.water) return;
-    const pos = this._waterPos;
-    const t = this.time;
-    for (let i = 0; i < this._waterCount; i++) {
-      const y = pos.getY(i);
-      // base already 0; add wave
-      // We stored original y=0. Recompute from x,z via attribute? simpler: use stored base.
-      // Use x,z to compute wave; but we overwrote y. Keep separate base array.
-    }
-  }
-
-  /* ---------- Traffic ---------- */
-  spawnTraffic(count) {
-    const colors = [0xff2222, 0x222222, 0xdddddd, 0x0055aa, 0x228822, 0x884400];
-    for (let i = 0; i < count; i++) {
-      const x = (Math.random() - 0.5) * CONFIG.worldSize * 0.6;
-      const z = (Math.random() - 0.5) * CONFIG.worldSize * 0.6;
-      const geo = new BoxGeometry(2.1, 1.45, 4.4);
-      const col = colors[Math.floor(Math.random() * colors.length)];
-      const mat = new MeshStandardMaterial({ color: col, roughness: 0.5, metalness: 0.35 });
-      applyEnvMap(mat);
-      const m = new Mesh(geo, mat);
-      m.position.set(x, 0.95, z);
-      m.castShadow = true; m.receiveShadow = true;
-      this.roadGroup.add(m);
-      this.trafficMeshes.push(m);
-      this.traffic.push({ mesh: m, pos: new Vector3(x, 0.95, z), dir: new Vector3(0, 0, 1), speed: 12 + Math.random() * 14 });
-    }
-  }
+  /* ------------------------------------------------------------------ */
+  /* Update (animation, traffic, weather)                               */
+  /* ------------------------------------------------------------------ */
 
   update(dt, playerPos) {
     this.time += dt;
-    // animate water
+    this.windTime += dt;
+
+    // Update streaming
+    const region = regionAt(playerPos.x, playerPos.z);
+    const loaded = this.streaming.update(playerPos.x, playerPos.z, region);
+
+    // Animate water
     if (this.water && this._waterPos) {
       const pos = this._waterPos;
-      // recompute wave from stored base is hard; instead animate via material offset is not available.
-      // Simple: move vertices using sin of time + position. We need base x,z. They are still in attr.
-      const count = pos.count;
-      for (let i = 0; i < count; i++) {
+      const t = this.time;
+      for (let i = 0; i < this._waterCount; i++) {
         const x = pos.getX(i);
         const z = pos.getZ(i);
         const wave = Math.sin(x * 0.02 + t * 3) * Math.cos(z * 0.02 + t * 2) * 0.15;
         pos.setY(i, wave);
       }
       pos.needsUpdate = true;
-      this.water.rotation.x += 0.002;
     }
-    const s = CONFIG.worldSize * 0.5;
+
+    // Update traffic lights
+    const now = Date.now() * 0.001;
+    for (const light of this.trafficLights) {
+      const cycle = (now + light.userData.lightIndex * 2) % 6;
+      let color, emissive;
+      if (cycle < 3) { color = 0xff0000; emissive = 0.8; } // red
+      else if (cycle < 3.5) { color = 0xffaa00; emissive = 0.6; } // yellow
+      else { color = 0x00ff00; emissive = 0.8; } // green
+      light.material.emissive.setHex(color);
+      light.material.emissiveIntensity = emissive;
+    }
+
+    // Update traffic
+    this._updateTraffic(dt, playerPos);
+
+    return loaded;
+  }
+
+  _updateTraffic(dt, playerPos) {
+    const s = 2000; // world boundary
     for (let i = 0; i < this.traffic.length; i++) {
       const tr = this.traffic[i];
       tr.pos.addScaledVector(tr.dir, tr.speed * dt);
+
+      // Simple lane following: follow a direction, wrap around
       if (tr.pos.x > s) tr.pos.x = -s;
       if (tr.pos.x < -s) tr.pos.x = s;
       if (tr.pos.z > s) tr.pos.z = -s;
       if (tr.pos.z < -s) tr.pos.z = s;
+
       tr.mesh.position.copy(tr.pos);
+      // Orient to movement
+      if (tr.speed > 0.1) {
+        tr.mesh.lookAt(
+          tr.pos.x + tr.dir.x, tr.pos.y, tr.pos.z + tr.dir.z
+        );
+      }
     }
   }
 
-  cleanup() {}
+  spawnTraffic(count) {
+    const colors = [0xff2222, 0x222222, 0xdddddd, 0x0055aa, 0x228822, 0x884400];
+    for (let i = 0; i < count; i++) {
+      const x = (Math.random() - 0.5) * 1400;
+      const z = (Math.random() - 0.5) * 1400;
+      const geo = new THREE.BoxGeometry(2.1, 1.45, 4.4);
+      const col = colors[Math.floor(Math.random() * colors.length)];
+      const mat = new THREE.MeshStandardMaterial({ color: col, roughness: 0.5, metalness: 0.35 });
+      MAT.applyEnvMap(mat);
+      const m = new THREE.Mesh(geo, mat);
+      m.position.set(x, 0.95, z);
+      m.castShadow = true; m.receiveShadow = true;
+      this.scene.add(m);
+      this.trafficMeshes.push(m);
+      this.traffic.push({ mesh: m, pos: new THREE.Vector3(x, 0.95, z), dir: new THREE.Vector3(0, 0, 1), speed: 12 + Math.random() * 14 });
+    }
+  }
+
+  getHeight(x, z) {
+    return 0;
+  }
+
+  regionAt(x, z) {
+    return regionAt(x, z);
+  }
+
+  cleanup() {
+    this.streaming = null;
+    if (this.water) this.scene.remove(this.water);
+  }
 }

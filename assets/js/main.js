@@ -6,30 +6,30 @@ import { CONFIG, VEHICLES, DEFAULT_VEHICLE_ID, STARTING_CREDITS } from './config
 import { audio } from './audio.js';
 import { VehiclePhysics } from './physics.js';
 import { World } from './world.js';
+import { WeatherSystem } from './weather.js';
 import { Vehicle } from './vehicle.js';
 import { CameraSystem } from './camera.js';
 import { ui } from './ui.js';
 import { save } from './save.js';
+import { REGIONS } from './regions.js';
 
 let renderer, scene, camera, composer, bloomPass;
 let clock, delta = 0;
-let world, playerPhys, playerVisual, cameraSys;
+let world, weatherSys, playerPhys, playerVisual, cameraSys;
 let headlightL, headlightR;
 let input = { throttle: 0, brake: 0, steer: 0, handbrake: false, gearUp: false, gearDown: false, nitro: false };
 let gameState = 'menu';
 let lastTime = 0;
 let accumulated = 0;
 let surface = 'asphalt';
-let weather = 'clear';
 let timeOfDay = 0.45;
 let dirLight, ambientLight, hemiLight;
-let weatherType = 'clear';
 
 function initThree() {
   const container = document.getElementById('game-container');
   scene = new THREE.Scene();
   scene.background = new THREE.Color(0x111a22);
-  scene.fog = new THREE.FogExp2(0x111a22, 0.0004);
+  scene.fog = new THREE.FogExp2(0x111a22, 0.00035);
 
   camera = new THREE.PerspectiveCamera(55, container.clientWidth / container.clientHeight, 0.3, 2000);
   camera.position.set(0, 3, -8);
@@ -89,14 +89,17 @@ function spawnPlayer() {
   playerPhys = phys;
   playerVisual = visual;
   cameraSys = new CameraSystem(camera, renderer.domElement);
-  const nt = timeOfDay > 0.6 || timeOfDay < 0.3;
+
+  // Weather system
+  weatherSys = new WeatherSystem(scene, camera);
+
   // Headlights (spot lights attached to car)
-  headlightL = new THREE.SpotLight(0xffeeb2, nt ? 1.5 : 3);
+  headlightL = new THREE.SpotLight(0xffeeb2, 3);
   headlightL.position.set(0, 1.1, 0);
   headlightL.target.position.set(0, 0, -1);
   headlightL.angle = Math.PI / 6;
   headlightL.penumbra = 0.4;
-  headlightR = new THREE.SpotLight(0xffeeb2, nt ? 1.5 : 3);
+  headlightR = new THREE.SpotLight(0xffeeb2, 3);
   headlightR.position.set(0, 1.1, 0);
   headlightR.target.position.set(0, 0, -1);
   headlightR.angle = Math.PI / 6;
@@ -118,18 +121,64 @@ function updateLighting() {
   const sunY = Math.cos(angle) * 400;
   dirLight.position.set(sunX, sunY, 150);
   const night = t > 0.6 || t < 0.3;
-  const sky = night ? 0x050710 : 0x8bb8d8;
-  const ground = night ? 0x040508 : 0x3b6e3b;
-  scene.background.lerpColors(scene.background, new THREE.Color(sky), 0.03);
-  scene.fog.color.lerpColors(scene.fog.color, new THREE.Color(night ? 0x050710 : 0x111a22), 0.03);
-  ambientLight.intensity = night ? 0.15 : 0.5;
-  hemiLight.intensity = night ? 0.3 : 0.6;
-  dirLight.intensity = night ? 0.05 : 1.4;
-  dirLight.color.setHex(night ? 0x4466aa : 0xffffff);
-  hemiLight.color.setHex(night ? 0x223355 : 0x88aadd);
-  playerVisual.setLights(night || weather === 'rain');
-  if (world) world.updateSky(t, night);
-  if (world && world.updateWater) world.updateWater(CONFIG.fixedTimeStep);
+
+  // Region-based base colors blended at player position
+  let baseSky = night ? 0x050710 : 0x8bb8d8;
+  let baseFog = night ? 0x050710 : 0x111a22;
+  let baseAmbient = night ? 0x151515 : 0x505560;
+  let baseHemi = night ? 0x223355 : 0x88aadd;
+  let baseSun = night ? 0x4466aa : 0xffffff;
+  let baseSunInt = night ? 0.05 : 1.4;
+  let baseAmbInt = night ? 0.15 : 0.5;
+  let baseHemiInt = night ? 0.3 : 0.6;
+
+  if (world && world.regionAt) {
+    const reg = world.regionAt(playerPhys.position.x, playerPhys.position.z);
+    if (reg) {
+      const r = REGIONS[reg.id];
+      if (r) {
+        baseSky = night ? 0x050710 : r.sunlight;
+        baseFog = r.fogColor;
+        baseAmbient = r.ambient;
+        baseHemi = night ? 0x223355 : 0x88aadd;
+        baseSun = night ? 0x4466aa : r.sunlight;
+      }
+    }
+  }
+
+  // Apply weather tint
+  if (weatherSys) {
+    baseSky = weatherSys.skyTint(baseSky);
+  }
+
+  scene.background.lerpColors(scene.background, new THREE.Color(baseSky), 0.03);
+  scene.fog.color.lerpColors(scene.fog.color, new THREE.Color(baseFog), 0.03);
+
+  // Fog density from region + weather
+  let fogDensity = 0.00035;
+  if (world && world.regionAt) {
+    const reg = world.regionAt(playerPhys.position.x, playerPhys.position.z);
+    if (reg && REGIONS[reg.id]) fogDensity = REGIONS[reg.id].fogDensity;
+  }
+  if (weatherSys) {
+    // Weather handled inside weatherSys.update which sets fog directly
+  }
+  scene.fog.density = fogDensity;
+
+  ambientLight.intensity = baseAmbInt;
+  hemiLight.intensity = baseHemiInt;
+  dirLight.intensity = baseSunInt;
+  dirLight.color.setHex(baseSun);
+  hemiLight.color.setHex(baseHemi);
+  ambientLight.color.setHex(baseAmbient);
+
+  const raining = weatherSys && (weatherSys.getType() === 'rain' || weatherSys.getType() === 'heavy_rain' || weatherSys.getType() === 'storm');
+  playerVisual.setLights(night || raining);
+  if (headlightL) headlightL.intensity = (night || raining) ? 2 : 0.5;
+  if (headlightR) headlightR.intensity = (night || raining) ? 2 : 0.5;
+
+  // Let weather system update fog/particles
+  if (weatherSys) weatherSys.update(CONFIG.fixedTimeStep, camera.position);
 }
 
 function handleInput() {
@@ -186,8 +235,9 @@ function audioLoop() {
   const eng = audio.engineSounds.get(playerPhys.def.id);
   if (!eng) return;
   const kmh = playerPhys.getSpeedKmh();
+  const wtype = weatherSys ? weatherSys.getType() : 'clear';
   audio.updateEngine(eng, playerPhys.engineRPM, playerPhys.wheelForce > 0 ? 1 : 0, playerPhys.gear, playerPhys.turbo, kmh);
-  audio.setAmbience(kmh, weather);
+  audio.setAmbience(kmh, wtype);
 }
 
 function loop(time) {
@@ -200,7 +250,27 @@ function loop(time) {
   if (gameState === 'play') {
     while (accumulated >= CONFIG.fixedTimeStep) {
       timeOfDay = (timeOfDay + CONFIG.fixedTimeStep * 0.02) % 1;
-      const res = playerPhys.update(CONFIG.fixedTimeStep, input, surface);
+      // Determine surface with weather friction modifier
+      let surf = 'asphalt';
+      if (weatherSys) {
+        // Snow region -> snow surface
+        const reg = world.regionAt(playerPhys.position.x, playerPhys.position.z);
+        if (reg) {
+          if (reg.id === 'snow') surf = 'snow';
+          else if (reg.id === 'desert') surf = 'sand';
+          else if (reg.id === 'forest') surf = 'grass';
+          else if (reg.id === 'coast' && Math.random() < 0.01) surf = 'sand'; // beach areas
+        }
+        if (weatherSys.getType() === 'rain' || weatherSys.getType() === 'heavy_rain' || weatherSys.getType() === 'storm') {
+          if (surf === 'asphalt') surf = 'wetAsphalt';
+        }
+        if (weatherSys.getType() === 'snow') surf = 'snow';
+      }
+      const res = playerPhys.update(CONFIG.fixedTimeStep, input, surf);
+      // Apply weather friction modifier
+      if (weatherSys) {
+        playerPhys.tireFriction = weatherSys.surfaceFrictionModifier(playerPhys.tireFriction);
+      }
       accumulated -= CONFIG.fixedTimeStep;
       // Sync mesh heading to physics forward vector
       const heading = Math.atan2(playerPhys.forward.x, playerPhys.forward.z);
@@ -254,8 +324,9 @@ function startGame() {
 function init() {
   initThree();
   spawnPlayer();
-  world = new World(scene);
+  world = new World(scene, weatherSys);
   world.init();
+  world.spawnTraffic(24);
   setupInput();
   ui.bind({ onPlay: startGame, onContinue: startGame });
   document.getElementById('resume-btn').onclick = () => { gameState = 'play'; ui.togglePause(false); };
