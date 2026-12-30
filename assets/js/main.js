@@ -199,6 +199,16 @@ function showEventsMenu() {
   };
 }
 
+function showGarage() {
+  const owned = save.data.owned || [];
+  const selected = save.get('selected');
+  ui.showGarage(VEHICLES, owned, selected,
+    (vid) => { save.select(vid); ui.hideGarage(); ui.showMenu(); },
+    () => { ui.hideGarage(); ui.showMenu(); }
+  );
+  document.getElementById('garage-back').onclick = () => { ui.hideGarage(); ui.showMenu(); };
+}
+
 function updateLighting() {
   // Day/night cycle
   const t = timeOfDay;
@@ -425,9 +435,12 @@ function loop(time) {
             const prog = racing.getProgress();
             const elapsed = racing.getElapsed();
             ui.setRaceInfo(prog, elapsed, racing.currentLap, racing.totalLaps, racing.position);
+            ui.setRaceCheckpoint(racing.currentCheckpointIndex + 1, racing.activeRace.checkpoints.length);
+            ui.setRaceEvent(racing.activeRace.name);
           }
         }
       } else {
+        ui.hideRaceHud();
         ui.setRaceInfo(0, 0, 1, 1, 1);
       }
     }
@@ -457,11 +470,13 @@ function init() {
   ui.bind({
     onPlay: startGame,
     onContinue: startGame,
-    onGarage: () => { ui.showMenu(); },
+    onGarage: () => { showGarage(); },
     onSettings: () => { ui.showMenu(); },
     onEvents: () => { showEventsMenu(); },
     onExit: () => { ui.showMenu(); },
-    onResultContinue: () => { ui.hideRaceResult(); ui.showMenu(); }
+    onResultContinue: () => { ui.hideRaceResult(); ui.showMenu(); },
+    onGarageBack: () => { ui.hideGarage(); ui.showMenu(); },
+    onGarageSelect: (vid) => { save.select(vid); ui.hideGarage(); ui.showMenu(); }
   });
   document.getElementById('resume-btn').onclick = () => { gameState = 'play'; ui.togglePause(false); };
   ui.showMenu();

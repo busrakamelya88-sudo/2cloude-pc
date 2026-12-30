@@ -59,6 +59,44 @@ export class UI {
   }
   setCredits(c) { this.creditsEl.textContent = c; }
 
+  showGarage(vehicles, owned, selected, onSelect, onBack) {
+    const list = document.getElementById('garage-list');
+    list.innerHTML = '';
+    this.menu.classList.add('hidden');
+    document.getElementById('garage-menu').classList.remove('hidden');
+    this._garageHandlers = { onSelect, onBack };
+    vehicles.forEach(v => {
+      const ownedNow = owned.includes(v.id);
+      const isSel = selected === v.id;
+      const row = document.createElement('div');
+      row.style.display = 'flex';
+      row.style.alignItems = 'center';
+      row.style.justifyContent = 'space-between';
+      row.style.padding = '10px 14px';
+      row.style.background = isSel ? 'rgba(0,229,255,0.15)' : 'rgba(255,255,255,0.03)';
+      row.style.border = '1px solid ' + (isSel ? 'var(--accent)' : 'rgba(0,229,255,0.15)');
+      row.style.borderRadius = '4px';
+      row.style.cursor = ownedNow ? 'pointer' : 'default';
+      row.style.opacity = ownedNow ? '1' : '0.45';
+      const info = document.createElement('span');
+      info.textContent = v.name + '  ·  ' + v.make + '  ·  ' + v.price + ' cr';
+      info.style.color = isSel ? 'var(--accent)' : 'var(--text)';
+      info.style.fontWeight = '700';
+      const badge = document.createElement('span');
+      if (isSel) { badge.textContent = 'DRIVING'; badge.style.color = 'var(--accent)'; badge.style.fontSize = '0.7rem'; badge.style.fontWeight = '900'; }
+      else if (!ownedNow) { badge.textContent = 'LOCKED'; badge.style.color = '#ff4444'; badge.style.fontSize = '0.7rem'; }
+      else { badge.textContent = 'OWNED'; badge.style.color = '#00e5ff'; badge.style.fontSize = '0.7rem'; }
+      row.appendChild(info);
+      row.appendChild(badge);
+      if (ownedNow) {
+        row.onclick = () => { onSelect(v.id); };
+      }
+      list.appendChild(row);
+    });
+  }
+
+  hideGarage() { document.getElementById('garage-menu').classList.add('hidden'); }
+
   setRaceInfo(progress, elapsed, lap, totalLaps, position) {
     this.raceHud.classList.remove('hidden');
     this.raceLapEl.textContent = lap;
