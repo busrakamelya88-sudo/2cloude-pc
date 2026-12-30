@@ -1,0 +1,231 @@
+import * as THREE from './three/build/three.module.js';
+import { EffectComposer } from './three/addons/postprocessing/EffectComposer.js';
+import { RenderPass } from './three/addons/postprocessing/RenderPass.js';
+import { UnrealBloomPass } from './three/addons/postprocessing/UnrealBloomPass.js';
+import { CONFIG, VEHICLES, DEFAULT_VEHICLE_ID, STARTING_CREDITS } from './config.js';
+import { audio } from './audio.js';
+import { VehiclePhysics } from './physics.js';
+import { World } from './world.js';
+import { Vehicle } from './vehicle.js';
+import { CameraSystem } from './camera.js';
+import { ui } from './ui.js';
+import { save } from './save.js';
+
+let renderer, scene, camera, composer, bloomPass;
+let clock, delta = 0;
+let world, playerPhys, playerVisual, cameraSys;
+let input = { throttle: 0, brake: 0, steer: 0, handbrake: false, gearUp: false, gearDown: false, nitro: false };
+let gameState = 'menu';
+let lastTime = 0;
+let accumulated = 0;
+let surface = 'asphalt';
+let weather = 'clear';
+let timeOfDay = 0.45;
+let dirLight, ambientLight, hemiLight;
+let weatherType = 'clear';
+
+function initThree() {
+  const container = document.getElementById('game-container');
+  scene = new THREE.Scene();
+  scene.background = new THREE.Color(0x111a22);
+  scene.fog = new THREE.FogExp2(0x111a22, 0.0004);
+
+  camera = new THREE.PerspectiveCamera(55, container.clientWidth / container.clientHeight, 0.3, 2000);
+  camera.position.set(0, 3, -8);
+
+  renderer = new THREE.WebGLRenderer({ antialias: true, powerPreference: 'high-performance' });
+  renderer.setSize(container.clientWidth, container.clientHeight);
+  renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+  renderer.shadowMap.enabled = true;
+  renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+  container.appendChild(renderer.domElement);
+
+  // Lights
+  ambientLight = new THREE.AmbientLight(0x404055, 0.5);
+  scene.add(ambientLight);
+  dirLight = new THREE.DirectionalLight(0xffffff, 1.4);
+  dirLight.position.set(200, 300, 100);
+  dirLight.castShadow = true;
+  dirLight.shadow.mapSize.width = 2048;
+  dirLight.shadow.mapSize.height = 2048;
+  dirLight.shadow.camera.near = 50;
+  dirLight.shadow.camera.far = 1500;
+  dirLight.shadow.camera.left = -700;
+  dirLight.shadow.camera.right = 700;
+  dirLight.shadow.camera.top = 700;
+  dirLight.shadow.camera.bottom = -700;
+  scene.add(dirLight);
+  hemiLight = new THREE.HemisphereLight(0x88aadd, 0x222244, 0.6);
+  scene.add(hemiLight);
+
+  // Composer + bloom
+  composer = new EffectComposer(renderer);
+  composer.addPass(new RenderPass(scene, camera));
+  bloomPass = new UnrealBloomPass(new THREE.Vector2(window.innerWidth, window.innerHeight), 0.7, 0.4, 0.85);
+  composer.addPass(bloomPass);
+
+  window.addEventListener('resize', onResize);
+}
+
+function onResize() {
+  const container = document.getElementById('game-container');
+  const w = container.clientWidth, h = container.clientHeight;
+  camera.aspect = w / h;
+  camera.updateProjectionMatrix();
+  renderer.setSize(w, h);
+  composer.setSize(w, h);
+}
+
+function spawnPlayer() {
+  const def = VEHICLES.find(v => v.id === save.get('selected')) || VEHICLES.find(v => v.id === DEFAULT_VEHICLE_ID);
+  const phys = new VehiclePhysics(def);
+  const visual = new Vehicle(def);
+  // Spawn near origin on road
+  phys.position.set(0, 1.2, 0);
+  visual.setPosition(0, 1.2, 0);
+  scene.add(visual.group);
+  playerPhys = phys;
+  playerVisual = visual;
+  cameraSys = new CameraSystem(camera, renderer.domElement);
+  // Create procedural engine audio for this vehicle
+  if (audio.initialized) audio.createEngine(def.id, def);
+  ui.setCredits(save.get('credits'));
+  return { phys, visual };
+}
+
+function updateLighting() {
+  // Day/night cycle
+  const t = timeOfDay;
+  const angle = t * Math.PI * 2;
+  const sunX = Math.sin(angle) * 400;
+  const sunY = Math.cos(angle) * 400;
+  dirLight.position.set(sunX, sunY, 150);
+  const night = t > 0.6 || t < 0.3;
+  const sky = night ? 0x050710 : 0x8bb8d8;
+  const ground = night ? 0x040508 : 0x3b6e3b;
+  scene.background.lerpColors(scene.background, new THREE.Color(sky), 0.03);
+  scene.fog.color.lerpColors(scene.fog.color, new THREE.Color(night ? 0x050710 : 0x111a22), 0.03);
+  ambientLight.intensity = night ? 0.15 : 0.5;
+  hemiLight.intensity = night ? 0.3 : 0.6;
+  dirLight.intensity = night ? 0.05 : 1.4;
+  playerVisual.setLights(night || weather === 'rain');
+}
+
+function handleInput() {
+  input.throttle = 0; input.brake = 0; input.steer = 0;
+  if (gameState !== 'play') return;
+  // Gamepad
+  const gp = navigator.getGamepads ? navigator.getGamepads()[0] : null;
+  if (gp) {
+    input.steer = gp.axes[0] || 0;
+    input.throttle = gp.buttons[5] && gp.buttons[5].pressed ? 1 : 0;
+    input.brake = gp.buttons[4] && gp.buttons[4].pressed ? 1 : 0;
+    input.handbrake = gp.buttons[1] && gp.buttons[1].pressed;
+    input.nitro = gp.buttons[2] && gp.buttons[2].pressed;
+  }
+  if (input.map) {
+    input.throttle = input.map.get('w') ? 1 : input.throttle;
+    input.brake = input.map.get('s') ? 1 : input.brake;
+    input.steer = (input.map.get('a') ? -1 : 0) + (input.map.get('d') ? 1 : 0) || input.steer;
+    input.handbrake = input.map.get(' ') || input.handbrake;
+    input.nitro = input.map.get('ShiftLeft') || input.map.get('ShiftRight') || input.nitro;
+  }
+}
+
+function setupInput() {
+  const map = new Map();
+  const down = (e) => {
+    if (gameState === 'menu') return;
+    map.set(e.code, true);
+    input.map = map;
+    if (e.code === 'KeyC') cameraSys.nextMode();
+    if (e.code === 'KeyR') resetVehicle();
+    if (e.code === 'Escape') { ui.togglePause(gameState !== 'paused'); gameState = gameState === 'play' ? 'paused' : 'play'; }
+    if (e.code === 'ShiftLeft' || e.code === 'ShiftRight') input.gearUp = true;
+    if (e.code === 'ControlLeft' || e.code === 'ControlRight') input.gearDown = true;
+  };
+  const up = (e) => { map.set(e.code, false); };
+  window.addEventListener('keydown', down);
+  window.addEventListener('keyup', up);
+}
+
+function resetVehicle() {
+  if (!playerPhys) return;
+  playerPhys.position.set(0, 1.2, 0);
+  playerPhys.velocity.set(0, 0, 0);
+  playerPhys.angularVelocity.set(0, 0, 0);
+  playerPhys.engineRPM = 800;
+  playerPhys.gear = 1;
+  playerVisual.setPosition(0, 1.2, 0);
+  cameraSys.shakeCamera(0.4, 0.3);
+}
+
+function audioLoop() {
+  if (!playerPhys || !playerVisual || !audio.initialized) return;
+  const eng = audio.engineSounds.get(playerPhys.def.id);
+  if (!eng) return;
+  const kmh = playerPhys.getSpeedKmh();
+  audio.updateEngine(eng, playerPhys.engineRPM, playerPhys.wheelForce > 0 ? 1 : 0, playerPhys.gear, playerPhys.turbo, kmh);
+  audio.setAmbience(kmh, weather);
+}
+
+function loop(time) {
+  delta = (time - lastTime) / 1000;
+  lastTime = time;
+  if (delta > 0.1) delta = 0.1;
+  accumulated += delta;
+  handleInput();
+
+  if (gameState === 'play') {
+    while (accumulated >= CONFIG.fixedTimeStep) {
+      timeOfDay = (timeOfDay + CONFIG.fixedTimeStep * 0.02) % 1;
+      const res = playerPhys.update(CONFIG.fixedTimeStep, input, surface);
+      accumulated -= CONFIG.fixedTimeStep;
+      // Sync mesh heading to physics forward vector
+      const heading = Math.atan2(playerPhys.forward.x, playerPhys.forward.z);
+      playerVisual.group.rotation.y = heading;
+      playerVisual.setPosition(playerPhys.position.x, playerPhys.position.y, playerPhys.position.z);
+      playerVisual.updateWheels(playerPhys.steering, res.speed / 60);
+      playerVisual.setSuspension(playerPhys.suspensionCompression);
+      cameraSys.update(CONFIG.fixedTimeStep, playerPhys);
+      world.update(CONFIG.fixedTimeStep, playerPhys.position);
+      updateLighting();
+      audioLoop();
+      ui.setSpeed(res.speed);
+      ui.setRpm(res.rpm);
+      ui.setGear(res.gear);
+      ui.setNitro(res.nitro);
+      ui.setDamage(res.damage);
+    }
+  } else if (gameState === 'menu') {
+    cameraSys.update(delta, { position: new THREE.Vector3(0, 5, -12), forward: new THREE.Vector3(0, 0, 1), right: new THREE.Vector3(1, 0, 0), up: new THREE.Vector3(0, 1, 0), speed: 0, brakeForce: 0, steering: 0, wheelForce: 0, suspensionCompression: [0,0,0,0] });
+  }
+
+  composer.render();
+  requestAnimationFrame(loop);
+}
+
+function startGame() {
+  save.load();
+  if (!playerPhys) spawnPlayer();
+  gameState = 'play';
+  ui.showHud();
+  if (audio.ctx && audio.ctx.state === 'suspended') audio.ctx.resume();
+}
+
+function init() {
+  initThree();
+  spawnPlayer();
+  world = new World(scene);
+  world.init();
+  setupInput();
+  ui.bind({ onPlay: startGame, onContinue: startGame });
+  document.getElementById('resume-btn').onclick = () => { gameState = 'play'; ui.togglePause(false); };
+  ui.showMenu();
+  audio.init().then(() => {
+    try { const c = audio.createEngine(DEFAULT_VEHICLE_ID, VEHICLES.find(v=>v.id===DEFAULT_VEHICLE_ID)); } catch(e){}
+  });
+  requestAnimationFrame(loop);
+}
+
+document.addEventListener('DOMContentLoaded', init);

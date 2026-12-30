@@ -1,0 +1,65 @@
+export const CONFIG = {
+  worldSize: 4000,
+  cellSize: 200,
+  renderDistance: 1200,
+  fixedTimeStep: 1 / 60,
+  maxSubSteps: 4,
+  gravity: -15.8,
+  turf: {
+    asphalt: 0.95,
+    wetAsphalt: 0.65,
+    gravel: 0.55,
+    sand: 0.35,
+    grass: 0.45,
+    snow: 0.25,
+    mud: 0.30
+  }
+};
+
+export const VEHICLES = [
+  { id: 'bmw_m3', name: 'BMW M3 G80', make: 'BMW', class: 'Sports Coupe', drivetrain: 'AWD', mass: 1745, power: 480, torque: 550, topSpeed: 290, acceleration: 3.9, price: 75000, color: 0x1a237e },
+  { id: 'bmw_m4', name: 'BMW M4 CSL', make: 'BMW', class: 'Sports Coupe', drivetrain: 'RWD', mass: 1625, power: 543, torque: 650, topSpeed: 310, acceleration: 3.7, price: 140000, color: 0xff0000 },
+  { id: 'bmw_m5', name: 'BMW M5', make: 'BMW', class: 'Super Sedan', drivetrain: 'AWD', mass: 1930, power: 625, torque: 750, topSpeed: 305, acceleration: 3.4, price: 110000, color: 0x8d6e63 },
+  { id: 'bmw_m8', name: 'BMW M8 Competition', make: 'BMW', class: 'Grand Tourer', drivetrain: 'AWD', mass: 1890, power: 625, torque: 750, topSpeed: 305, acceleration: 3.2, price: 140000, color: 0x212121 },
+  { id: 'mercedes_amg_gt', name: 'Mercedes-AMG GT', make: 'Mercedes-Benz', class: 'Sports Coupe', drivetrain: 'RWD', mass: 1630, power: 577, torque: 700, topSpeed: 318, acceleration: 3.7, price: 120000, color: 0xff0000 },
+  { id: 'mercedes_c63', name: 'AMG C63', make: 'Mercedes-Benz', class: 'Performance Sedan', drivetrain: 'AWD', mass: 1800, power: 469, torque: 650, topSpeed: 250, acceleration: 3.8, price: 78000, color: 0xffffff },
+  { id: 'mercedes_amg_one', name: 'Mercedes-AMG One', make: 'Mercedes-Benz', class: 'Hypercar', drivetrain: 'AWD', mass: 1550, power: 1063, torque: 980, topSpeed: 352, acceleration: 2.9, price: 2700000, color: 0xff0000 },
+  { id: 'mercedes_g63', name: 'G63 AMG', make: 'Mercedes-Benz', class: 'SUV', drivetrain: 'AWD', mass: 2530, power: 577, torque: 850, topSpeed: 220, acceleration: 4.5, price: 160000, color: 0x3e2723 },
+  { id: 'porsche_911_gt3', name: '911 GT3 RS', make: 'Porsche', class: 'Sports Coupe', drivetrain: 'RWD', mass: 1450, power: 518, torque: 465, topSpeed: 296, acceleration: 3.2, price: 180000, color: 0xff0000 },
+  { id: 'porsche_911_turbo', name: '911 Turbo S', make: 'Porsche', class: 'Sports Coupe', drivetrain: 'AWD', mass: 1640, power: 640, torque: 800, topSpeed: 330, acceleration: 2.7, price: 205000, color: 0xffffff },
+  { id: 'porsche_taycan', name: 'Taycan Turbo GT', make: 'Porsche', class: 'Electric Sedan', drivetrain: 'AWD', mass: 2200, power: 761, torque: 1050, topSpeed: 290, acceleration: 2.2, price: 230000, color: 0x1a237e },
+  { id: 'lamborghini_svj', name: 'Aventador SVJ', make: 'Lamborghini', class: 'Supercar', drivetrain: 'AWD', mass: 1525, power: 759, torque: 720, topSpeed: 350, acceleration: 2.8, price: 515000, color: 0xff9800 },
+  { id: 'lamborghini_sto', name: 'Huracan STO', make: 'Lamborghini', class: 'Supercar', drivetrain: 'RWD', mass: 1339, power: 640, torque: 565, topSpeed: 310, acceleration: 3.0, price: 300000, color: 0xff0000 },
+  { id: 'lamborghini_revuelto', name: 'Revuelto', make: 'Lamborghini', class: 'Hypercar', drivetrain: 'AWD', mass: 1780, power: 1001, torque: 725, topSpeed: 350, acceleration: 2.5, price: 600000, color: 0xff0000 },
+  { id: 'lamborghini_urus', name: 'Urus', make: 'Lamborghini', class: 'SUV', drivetrain: 'AWD', mass: 2200, power: 641, torque: 850, topSpeed: 305, acceleration: 3.3, price: 230000, color: 0x111111 },
+  { id: 'ferrari_488', name: '488 Pista', make: 'Ferrari', class: 'Supercar', drivetrain: 'RWD', mass: 1280, power: 711, torque: 568, topSpeed: 340, acceleration: 2.85, price: 330000, color: 0xff0000 },
+  { id: 'ferrari_f8', name: 'F8 Tributo', make: 'Ferrari', class: 'Supercar', drivetrain: 'RWD', mass: 1335, power: 710, torque: 568, topSpeed: 340, acceleration: 2.9, price: 275000, color: 0xff0000 },
+  { id: 'ferrari_sf90', name: 'SF90 Stradale', make: 'Ferrari', class: 'Hypercar', drivetrain: 'AWD', mass: 1570, power: 986, torque: 800, topSpeed: 340, acceleration: 2.5, price: 625000, color: 0xff0000 },
+  { id: 'ferrari_296', name: '296 GTB', make: 'Ferrari', class: 'Supercar', drivetrain: 'RWD', mass: 1470, power: 819, torque: 546, topSpeed: 330, acceleration: 2.9, price: 325000, color: 0xff0000 },
+  { id: 'mclaren_720s', name: '720S', make: 'McLaren', class: 'Supercar', drivetrain: 'RWD', mass: 1385, power: 710, torque: 770, topSpeed: 341, acceleration: 2.9, price: 285000, color: 0xffab00 },
+  { id: 'mclaren_765lt', name: '765LT', make: 'McLaren', class: 'Supercar', drivetrain: 'RWD', mass: 1339, power: 755, torque: 800, topSpeed: 330, acceleration: 2.7, price: 360000, color: 0xffab00 },
+  { id: 'mclaren_artura', name: 'Artura', make: 'McLaren', class: 'Supercar', drivetrain: 'AWD', mass: 1498, power: 671, torque: 720, topSpeed: 330, acceleration: 3.0, price: 230000, color: 0xffab00 },
+  { id: 'mclaren_p1', name: 'P1', make: 'McLaren', class: 'Hypercar', drivetrain: 'AWD', mass: 1390, power: 903, torque: 900, topSpeed: 350, acceleration: 2.7, price: 1150000, color: 0xff0000 },
+  { id: 'nissan_gtr', name: 'GT-R R35', make: 'Nissan', class: 'Supercar', drivetrain: 'AWD', mass: 1740, power: 565, torque: 633, topSpeed: 315, acceleration: 2.9, price: 110000, color: 0xff4500 },
+  { id: 'nissan_silvia', name: 'Silvia S15', make: 'Nissan', class: 'Sports Coupe', drivetrain: 'RWD', mass: 1250, power: 247, torque: 266, topSpeed: 240, acceleration: 6.4, price: 28000, color: 0x000000 },
+  { id: 'nissan_370z', name: '370Z', make: 'Nissan', class: 'Sports Coupe', drivetrain: 'RWD', mass: 1470, power: 332, torque: 270, topSpeed: 250, acceleration: 5.0, price: 35000, color: 0xff9800 },
+  { id: 'toyota_supra', name: 'Supra MK5', make: 'Toyota', class: 'Sports Coupe', drivetrain: 'RWD', mass: 1530, power: 382, torque: 500, topSpeed: 250, acceleration: 4.1, price: 52000, color: 0xff0000 },
+  { id: 'toyota_gr86', name: 'GR86', make: 'Toyota', class: 'Sports Coupe', drivetrain: 'RWD', mass: 1260, power: 228, torque: 250, topSpeed: 226, acceleration: 6.3, price: 28000, color: 0x827717 },
+  { id: 'toyota_landcruiser', name: 'Land Cruiser', make: 'Toyota', class: 'SUV', drivetrain: '4WD', mass: 2400, power: 305, torque: 500, topSpeed: 180, acceleration: 8.6, price: 55000, color: 0x4e342e },
+  { id: 'ford_mustang', name: 'Mustang GT', make: 'Ford', class: 'Muscle', drivetrain: 'RWD', mass: 1720, power: 460, torque: 556, topSpeed: 250, acceleration: 4.3, price: 42000, color: 0xdd2c00 },
+  { id: 'ford_shelby', name: 'Mustang Shelby GT500', make: 'Ford', class: 'Muscle', drivetrain: 'RWD', mass: 1930, power: 760, torque: 847, topSpeed: 290, acceleration: 3.5, price: 72000, color: 0xffffff },
+  { id: 'ford_gt', name: 'Ford GT', make: 'Ford', class: 'Supercar', drivetrain: 'RWD', mass: 1385, power: 647, torque: 550, topSpeed: 348, acceleration: 3.0, price: 500000, color: 0x0066cc },
+  { id: 'ford_raptor', name: 'F-150 Raptor', make: 'Ford', class: 'Truck', drivetrain: '4WD', mass: 2500, power: 450, torque: 691, topSpeed: 170, acceleration: 5.1, price: 65000, color: 0xffeb3b },
+  { id: 'chevy_corvette', name: 'Corvette C8', make: 'Chevrolet', class: 'Supercar', drivetrain: 'RWD', mass: 1530, power: 490, torque: 637, topSpeed: 312, acceleration: 2.9, price: 60000, color: 0xff0000 },
+  { id: 'chevy_camaro', name: 'Camaro ZL1', make: 'Chevrolet', class: 'Muscle', drivetrain: 'RWD', mass: 1760, power: 650, torque: 881, topSpeed: 200, acceleration: 3.8, price: 62000, color: 0xff0000 },
+  { id: 'dodge_challenger', name: 'Challenger Hellcat', make: 'Dodge', class: 'Muscle', drivetrain: 'RWD', mass: 1950, power: 717, torque: 881, topSpeed: 202, acceleration: 3.6, price: 65000, color: 0x880e4f },
+  { id: 'audi_r8', name: 'Audi R8', make: 'Audi', class: 'Supercar', drivetrain: 'AWD', mass: 1640, power: 562, torque: 550, topSpeed: 330, acceleration: 3.4, price: 145000, color: 0x212121 },
+  { id: 'audi_rs6', name: 'Audi RS6', make: 'Audi', class: 'Performance Wagon', drivetrain: 'AWD', mass: 2090, power: 591, torque: 800, topSpeed: 305, acceleration: 3.6, price: 115000, color: 0x212121 },
+  { id: 'koenigsegg_jesko', name: 'Jesko', make: 'Koenigsegg', class: 'Hypercar', drivetrain: 'RWD', mass: 1420, power: 1280, torque: 1000, topSpeed: 480, acceleration: 2.5, price: 3000000, color: 0xffffff },
+  { id: 'bugatti_chiron', name: 'Chiron', make: 'Bugatti', class: 'Hypercar', drivetrain: 'AWD', mass: 1995, power: 1479, torque: 1600, topSpeed: 420, acceleration: 2.4, price: 3000000, color: 0xff0000 },
+  { id: 'subaru_wrx', name: 'WRX STI', make: 'Subaru', class: 'Sports Sedan', drivetrain: 'AWD', mass: 1530, power: 310, torque: 407, topSpeed: 255, acceleration: 5.2, price: 40000, color: 0x00897b },
+  { id: 'mitsubishi_evo', name: 'Lancer Evolution', make: 'Mitsubishi', class: 'Sports Sedan', drivetrain: 'AWD', mass: 1460, power: 287, torque: 407, topSpeed: 250, acceleration: 5.4, price: 38000, color: 0xffab00 }
+];
+
+export const DEFAULT_VEHICLE_ID = 'bmw_m3';
+export const STARTING_CREDITS = 50000;

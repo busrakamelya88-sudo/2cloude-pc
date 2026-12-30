@@ -1,0 +1,72 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Horizon World Ultimate</title>
+<style>
+  :root{--accent:#00e5ff;--bg:#0b0f16;--panel:#141b24;--text:#e8eef5;}
+  *{box-sizing:border-box;margin:0;padding:0}
+  html,body{height:100%;background:#05070a;color:var(--text);font-family:'Segoe UI',system-ui,sans-serif;overflow:hidden}
+  #game-container{position:absolute;inset:0;width:100vw;height:100vh;z-index:0}
+  canvas{display:block;width:100%;height:100%}
+  #ui-root{position:absolute;inset:0;z-index:20;pointer-events:none}
+  .hidden{display:none!important}
+  .panel{pointer-events:auto;position:absolute;inset:0;background:linear-gradient(180deg,#06090f,#0b0f16);display:flex;flex-direction:column;align-items:center;justify-content:center}
+  .logo{font-size:2rem;font-weight:900;letter-spacing:4px;color:var(--accent);text-transform:uppercase;margin-bottom:1rem;text-shadow:0 0 20px rgba(0,229,255,0.35)}
+  .btn{background:transparent;border:1.5px solid var(--accent);color:var(--accent);padding:14px 34px;font-size:1rem;font-weight:700;text-transform:uppercase;letter-spacing:1px;margin:10px 0;cursor:pointer;border-radius:2px;transition:all .2s}
+  .btn:hover{background:var(--accent);color:#05070a;box-shadow:0 0 25px rgba(0,229,255,0.4)}
+  .btn:disabled{border-color:#334455;color:#667;cursor:not-allowed}
+  .subtitle{margin-top:1.5rem;color:#8899aa;font-size:0.9rem;text-align:center;max-width:600px;line-height:1.5}
+  .hud{position:absolute;bottom:30px;left:30px;pointer-events:none;display:flex;flex-direction:column;gap:6px}
+  .hud .row{display:flex;gap:26px}
+  .hud .g{display:flex;flex-direction:column;align-items:flex-start}
+  .hud .v{font-size:2.4rem;font-weight:800;letter-spacing:-1px;line-height:1}
+  .hud .l{font-size:0.7rem;text-transform:uppercase;letter-spacing:1.5px;color:#6e8aa2;opacity:0.85}
+  .nitro{position:absolute;bottom:30px;right:30px;width:160px;height:10px;background:#1a2430;border:1px solid #334455;overflow:hidden}
+  .nitro .fill{height:100%;background:var(--accent);width:0%;box-shadow:0 0 14px var(--accent)}
+  .pause{position:absolute;inset:0;background:rgba(2,4,8,0.75);z-index:40;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:18px}
+  .credits{position:absolute;top:20px;right:24px;display:flex;gap:12px;align-items:center;font-size:0.9rem}
+  .credits .v{color:var(--accent);font-weight:800}
+  .controls-hint{position:absolute;bottom:40px;left:50%;transform:translateX(-50%);color:#6e8aa2;font-size:0.75rem;text-transform:uppercase;letter-spacing:2px;text-align:center}
+</style>
+</head>
+<body>
+<div id="game-container"></div>
+<div id="ui-root">
+  <div id="main-menu" class="panel">
+    <div class="logo">HORIZON WORLD ULTIMATE</div>
+    <button class="btn" id="play-btn">PLAY</button>
+    <button class="btn" id="continue-btn">CONTINUE</button>
+    <button class="btn" id="garage-btn">GARAGE</button>
+    <button class="btn" id="settings-btn">SETTINGS</button>
+    <button class="btn" id="exit-btn">EXIT</button>
+    <div class="subtitle">A AAA open-world racing experience powered by Three.js &bull; W/A/S/D drive &bull; SPACE handbrake &bull; SHIFT/CTRL gears &bull; C camera &bull; R reset &bull; ESC pause</div>
+  </div>
+  <div id="hud" class="hud hidden">
+    <div class="row">
+      <div class="g"><div class="l">SPEED</div><div class="v" id="speed">0</div><div class="l">KM/H</div></div>
+      <div class="g"><div class="l">RPM</div><div class="v" id="rpm">0</div></div>
+      <div class="g"><div class="l">GEAR</div><div class="v" id="gear">1</div></div>
+    </div>
+    <div class="row">
+      <div class="g"><div class="l">POSITION</div><div class="v" id="position">1</div></div>
+      <div class="g"><div class="l">DAMAGE</div><div class="v" id="damage">0</div></div>
+    </div>
+  </div>
+  <div class="nitro"><div class="fill" id="nitro-fill"></div></div>
+  <div class="credits"><div class="l">CREDITS</div><div class="v" id="credits">0</div></div>
+  <div class="pause"><div style="font-size:1.5rem;letter-spacing:4px;color:var(--accent);text-transform:uppercase">PAUSED</div><button class="btn" id="resume-btn">RESUME</button></div>
+  <div class="controls-hint" id="controls-hint">W A S D — Drive &nbsp;|&nbsp; SPACE Handbrake &nbsp;|&nbsp; SHIFT/CTRL Gears &nbsp;|&nbsp; C Camera &nbsp;|&nbsp; R Reset &nbsp;|&nbsp; ESC Pause</div>
+</div>
+<script type="importmap">
+{
+  "imports": {
+    "three": "./assets/js/three/build/three.module.js",
+    "three/addons/": "./assets/js/three/addons/"
+  }
+}
+</script>
+<script type="module" src="./assets/js/main.js"></script>
+</body>
+</html>
